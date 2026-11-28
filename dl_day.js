@@ -391,11 +391,16 @@ async function dayData(ccs, day, dir, noreg) {
 // ROWOF: voce dell'elenco → riga dell'orario (non si salva); pairs: le copie di confine di matchPairs. top deve essere già in ordine di ritardo.
 const ROWOF = new WeakMap();
 function dedupeTop(top, pairs) {
-  const taken = new Set();
+  // 28.11.2026: anche lo stesso treno spezzato in due pezzi nell'orario di UN paese (RJX 60 «→ Freilassing» e «→ München» nell'orario austriaco, tutti e due +162):
+  // stesso paese e stesso nome, un pezzo finisce nella stazione in cui l'altro comincia, entro 30 minuti. Resta il primo (ritardo più grande).
+  const taken = new Set(), kept = [];
+  const first = (r) => [String(r[4]), r[3] + (r[6] || 0)], last = (r) => [String(r[r.length - 3]), r[3] + r[r.length - 2]];
+  const joined = (a, b) => { const e = last(a), f = first(b); return e[0] === f[0] && Math.abs(e[1] - f[1]) <= 1800; };
   return top.filter((t) => {
     const r = ROWOF.get(t); if (!r) return true;
     if ((pairs.get(r) || []).some((o) => taken.has(o.r))) return false;
-    taken.add(r); return true;
+    if (kept.some((k) => k[0][0] === t[0] && k[0][1] === t[1] && (joined(k[1], r) || joined(r, k[1])))) return false;
+    taken.add(r); kept.push([t, r]); return true;
   });
 }
 function add(s, top, d, item, key) {   // top = [paese, treno, destinazione, minuti, chiave per /train]
