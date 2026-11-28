@@ -234,7 +234,8 @@ async function rtxRt(cc, request, url, env, ctx) {
     if (!env.DB) return new Response('{"error":"not_configured"}', { status: 503, headers: head2 });
     const rows = (await env.DB.prepare("SELECT k, ts, body FROM live WHERE k IN (?, ?)").bind(F.d1, cc + ":active").all().catch(() => ({ results: [] }))).results || [];
     const act = rows.find((r) => r.k === cc + ":active"), now = Date.now();
-    if ((!act || now - act.ts > 3 * 6e4) && ((request.headers.get("Referer") || "").includes("/" + cc) || (request.headers.get("Referer") || "").includes("/europe") && (F.eu || !url.searchParams.get("p")))) ctx.waitUntil(env.DB.prepare("INSERT INTO live (k, ts, body) VALUES (?, ?, '') ON CONFLICT(k) DO UPDATE SET ts = excluded.ts").bind(cc + ":active", now).run().catch(() => {
+    const robot = /railpulse-eu-snap/.test(request.headers.get("User-Agent") || "") || /[?&]live=1(&|$)/.test(request.headers.get("Referer") || "");
+    if (!robot && (!act || now - act.ts > 3 * 6e4) && ((request.headers.get("Referer") || "").includes("/" + cc) || (request.headers.get("Referer") || "").includes("/europe") && (F.eu || !url.searchParams.get("p")))) ctx.waitUntil(env.DB.prepare("INSERT INTO live (k, ts, body) VALUES (?, ?, '') ON CONFLICT(k) DO UPDATE SET ts = excluded.ts").bind(cc + ":active", now).run().catch(() => {
     }));
     const row = rows.find((r) => r.k === F.d1);
     return new Response(row && row.body && now - row.ts < 30 * 6e4 ? row.body : JSON.stringify({ ts: 0, d: {} }), { headers: head2 });
@@ -748,7 +749,7 @@ async function luRt(request, url, env, ctx) {
     }
     return new Response(JSON.stringify({ ts: row ? row.ts : 0, d: d2 }), { headers: HEAD });
   };
-  const ref = request.headers.get("Referer") || "", watched = ref.includes("/lu") || ref.includes("/europe");
+  const ref = request.headers.get("Referer") || "", watched = (ref.includes("/lu") || ref.includes("/europe")) && !/[?&]live=1(&|$)/.test(ref);
   if (!env.MOBILITEIT_KEY || row && now - row.ts < FRESH || !watched || st.n + LU_HUBS.length > DAY_MAX) return pub();
   const claim = await env.DB.prepare("INSERT INTO live (k, ts, body) VALUES ('lu:rt', ?, ?) ON CONFLICT(k) DO UPDATE SET ts = excluded.ts WHERE live.ts = ?").bind(now, JSON.stringify(st), row ? row.ts : 0).run().catch(() => null);
   if (!claim || !claim.meta || !claim.meta.changes) return pub();
@@ -888,7 +889,7 @@ async function beRt(request, url, env, ctx) {
     }
     return new Response(JSON.stringify({ ts, d }), { headers: HEAD2 });
   };
-  const ref = request.headers.get("Referer") || "", watched = ref.includes("/be") || ref.includes("/europe") || ref.includes("/journey");
+  const ref = request.headers.get("Referer") || "", watched = (ref.includes("/be") || ref.includes("/europe") || ref.includes("/journey")) && !/[?&]live=1(&|$)/.test(ref);
   const key = env.BMC_KEY || "";
   if (row && now - row.ts < (key ? FRESH_O : FRESH2) || !watched || !key && now < (st.pause || 0)) return pub(row ? row.ts : 0);
   const claim = await env.DB.prepare("INSERT INTO live (k, ts, body) VALUES ('be:rt', ?, ?) ON CONFLICT(k) DO UPDATE SET ts = excluded.ts WHERE live.ts = ?").bind(now, JSON.stringify(st), row ? row.ts : 0).run().catch(() => null);
