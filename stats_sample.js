@@ -12,7 +12,7 @@ const SITE = process.env.SITE || 'https://railpulse.ch';
   const b = await chromium.launch();
   try {
     const p = await (await b.newContext({ viewport: { width: 1100, height: 800 }, serviceWorkers: 'block', userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 railpulse-stats-sample' })).newPage();
-    await p.goto(SITE + '/stats?l=en', { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await p.goto(SITE + '/stats?l=en&live=1', { waitUntil: 'domcontentloaded', timeout: 60000 });
     await p.waitForFunction(() => window.TB && TB.stats && TB.stats.get() && TB.stats.get().n > 300 && TB.stats.get().done >= TB.stats.get().all, null, { timeout: 180000 });
     await p.waitForTimeout(12000);   // gli ultimi paesi finiscono di togliere i doppioni ai confini
     const { s, tr } = await p.evaluate(() => { TB.stats.render(); return { s: TB.stats.sample(), tr: TB.stats.trains() }; });

@@ -6,7 +6,6 @@
 // Gira nel repository PUBBLICO jacopobortolo/trainGB (secondo lavoro di dl-log.yml, ogni ~6 minuti; minuti gratuiti): questa è la copia di
 // riferimento, se cambia va ricopiata là. Un'apertura di pagina per giro (~90 richieste al sito): non metterla in un ciclo più fitto.
 // Uso: SOCIAL_CRON_KEY=… node tools/eu_snap.js      (DRY=1: stampa le misure senza caricare)
-const { chromium } = require('playwright');
 const zlib = require('zlib');
 const SITE = process.env.SITE || 'https://railpulse.ch';
 const PART = 4200000;   // JSON per parte del file completo: compresso resta sotto ~1,6 MB (D1: 2 MB per riga)
@@ -31,6 +30,7 @@ async function put(name, obj, extra) {
   if (!r.ok) throw new Error(name + ' non salvato: ' + r.status + ' ' + t);
 }
 async function main() {
+  const { chromium } = require('playwright');   // qui e non in cima: le prove usano split() senza il browser
   const b = await chromium.launch();
   try {
     const p = await (await b.newContext({ viewport: { width: 1100, height: 800 }, serviceWorkers: 'block', userAgent: UA })).newPage();
