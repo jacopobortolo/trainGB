@@ -20,3 +20,16 @@ jobs:
         env:
           SOCIAL_CRON_KEY: ${{ secrets.SOCIAL_CRON_KEY }}
           RDM_KEY_ARR: ${{ secrets.RDM_KEY_ARR }}   # Darwin departure boards of 60 British stations; without it that part stays off
+  # Snapshot of Europe for railpulse.ch/europe (since 29.11.2026): same script as eu-snap.yml, here so that it runs at every round (~6 minutes).
+  # Independent of the job above: if this one fails the delay log is not affected. One page load per run.
+  eu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm i --no-save playwright@1.49.1 && npx playwright install --with-deps chromium
+      - run: node eu_snap.js
+        env:
+          SOCIAL_CRON_KEY: ${{ secrets.SOCIAL_CRON_KEY }}
