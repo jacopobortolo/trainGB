@@ -1,0 +1,21 @@
+name: eu-snap
+# Snapshot of Europe for railpulse.ch/europe: opens the map in a headless browser, lets the page itself write the list of running trains
+# (TB.eu.snapshot) and uploads it compressed (PUT railpulse.ch/api/live/eu/l and eu/f<n>). The same job runs every ~6 minutes inside dl-log.yml;
+# this file is for a run by hand. One page load per run. Copy of tools/eu-snap.yml in the RailPulse repository: keep them identical.
+on:
+  workflow_dispatch:
+concurrency:
+  group: eu-snap
+  cancel-in-progress: false
+jobs:
+  snap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm i --no-save playwright@1.49.1 && npx playwright install --with-deps chromium
+      - run: node eu_snap.js
+        env:
+          SOCIAL_CRON_KEY: ${{ secrets.SOCIAL_CRON_KEY }}
