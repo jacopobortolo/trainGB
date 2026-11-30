@@ -209,8 +209,8 @@ var UA2 = { "User-Agent": "RailPulse/1.0 (+https://railpulse.ch; railpulse.ch@gm
 var FEEDS = {
   si: { urls: ["https://rt.gtfs.derp.si/sources/ijpp/trip_updates"], prefix: "si:" },
   sk: { urls: ["https://jbb.ghsq.de/gtfs/zsr/TripUpdates"], prefix: "" },
-  ro: { urls: ["https://rt.gtfs.baguette.pirnet.si/gtfs-rt/cfr-ro/trip_updates.pb"], num: /-0*(\d+)$/ },
-  pt: { urls: ["https://rt.gtfs.baguette.pirnet.si/gtfs-rt/cp/trip_updates.pb"], idre: /^(\d+)_/ },
+  ro: { urls: ["https://rt.gtfs.baguette.pirnet.si/gtfs-rt/cfr-ro/trip_updates.pb"], num: /-0*(\d+)$/, keep: true },
+  pt: { urls: ["https://rt.gtfs.baguette.pirnet.si/gtfs-rt/cp/trip_updates.pb"], idre: /^(\d+)_/, keep: true },
   // CP: l'id e «numero_data»; il codice del nostro orario e il numero
   dk: { d1: "tt:dk-rt" },
   // Danimarca: SIRI-ET (40 MB) letto dal job tools/dk_rt.py e caricato con PUT /api/live/tt/dk-rt
@@ -226,6 +226,27 @@ var FEEDS = {
   // HŽPP (dal 24.11.2026): trip_id dell'orario ufficiale («i-tr1052_51») → numero del treno (worker/hr-trips.js, tools/hr_trips.py) = il nostro codice «hr:<numero>»
   hu: { urls: ["https://jbb.ghsq.de/gtfs/hu/1_198/trip-updates.pb", "https://jbb.ghsq.de/gtfs/hu/1_134/trip-updates.pb"], prefix: "hu:" }
 };
+var KEEP_MS = 10 * 6e4;
+var KEEP_EVERY = 4 * 6e4;
+async function keepGet(env, cc) {
+  try {
+    const r = await env.DB.prepare("SELECT ts, body FROM live WHERE k = ?").bind("rtx:" + cc).first();
+    return r && r.body && Date.now() - r.ts < KEEP_MS ? r.body : null;
+  } catch (e) {
+    return null;
+  }
+}
+async function keepPut(env, cc, body, cache, origin) {
+  try {
+    const mark = new Request(origin + "/api/" + cc + "/rt?keep=1");
+    if (await cache.match(mark)) return;
+    await cache.put(mark, new Response("1", { headers: { "Cache-Control": "public, max-age=" + KEEP_EVERY / 1e3 } }));
+    const r = await env.DB.prepare("SELECT ts FROM live WHERE k = ?").bind("rtx:" + cc).first();
+    if (r && Date.now() - r.ts < KEEP_EVERY) return;
+    await env.DB.prepare("INSERT OR REPLACE INTO live (k, ts, body) VALUES (?, ?, ?)").bind("rtx:" + cc, Date.now(), body).run();
+  } catch (e) {
+  }
+}
 async function rtxRt(cc, request, url, env, ctx) {
   const F = FEEDS[cc];
   if (!F) return new Response('{"error":"not_found"}', { status: 404 });
@@ -245,6 +266,13 @@ async function rtxRt(cc, request, url, env, ctx) {
   if (hit) return hit;
   const stale = await cache.match(new Request(url.origin + "/api/" + cc + "/rt?stale=1"));
   const head = { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*" };
+  const kept = async () => {
+    const b = F.keep && env && env.DB ? await keepGet(env, cc) : null;
+    if (!b) return null;
+    const res = new Response(b, { headers: { ...head, "Cache-Control": "public, max-age=30", "X-Cache": "KEPT" } });
+    ctx.waitUntil(cache.put(key, res.clone()));
+    return res;
+  };
   try {
     const d = {};
     let ts = 0, ok = 0, err = "";
@@ -280,13 +308,19 @@ async function rtxRt(cc, request, url, env, ctx) {
       }
     }));
     if (!ok) throw new Error(err || "nessun dato");
-    if (!Object.keys(d).length && stale) return stale;
+    if (!Object.keys(d).length) {
+      if (stale) return stale;
+      const k = await kept();
+      if (k) return k;
+    }
     const body = JSON.stringify({ ts: Date.now(), feed: ts * 1e3, d });
     const res = new Response(body, { headers: { ...head, "Cache-Control": "public, max-age=30" } });
-    ctx.waitUntil(Promise.all([cache.put(key, res.clone()), cache.put(new Request(url.origin + "/api/" + cc + "/rt?stale=1"), new Response(body, { headers: { ...head, "Cache-Control": "public, max-age=600" } }))]));
+    ctx.waitUntil(Promise.all([cache.put(key, res.clone()), cache.put(new Request(url.origin + "/api/" + cc + "/rt?stale=1"), new Response(body, { headers: { ...head, "Cache-Control": "public, max-age=600" } })), F.keep && env && env.DB && Object.keys(d).length ? keepPut(env, cc, body, cache, url.origin) : null]));
     return res;
   } catch (e) {
     if (stale) return stale;
+    const k = await kept();
+    if (k) return k;
     return new Response(JSON.stringify({ error: "upstream", detail: String(e.message || e).slice(0, 120) }), { status: url.searchParams.get("dbg") ? 200 : 502, headers: head });
   }
 }
@@ -1208,7 +1242,7 @@ var GPS = /* @__PURE__ */ new Set(["gr", "ee"]);
 for (const cc of ["si", "sk", "ro", "pt", "hu", "hr"]) H[cc] = (r, u, e, c) => rtxRt(cc, r, u, e, c);
 var D1 = { de: "tt:de-rt", it: "tt:it-rt", dk: "tt:dk-rt", lv: "tt:lv-rt", uk: "tt:uk-rt", no: "tt:no-rt" };
 var GROUPS = [["es", "si", "sk", "ie"], ["fr", "bg", "lu", "be"], ["nl", "ro", "fi", "hr"], ["pl", "gr", "at"], ["cz", "pt", "hu", "ee"], ["de", "it", "dk", "lv", "uk", "no"], ["se", "at"]];
-var KEEP_MS = 14 * 864e5;
+var KEEP_MS2 = 14 * 864e5;
 function ukBoardDelays(rows, now) {
   const out = {}, seen = {};
   for (const r of rows || []) {
