@@ -61,8 +61,24 @@ async function warmNo() {
   for (const d of ['VYG', 'GOA', 'FLT']) { n++; await get('vm', d); }
   console.log('norvegia, lettura prima della pagina:', n, 'richieste in', Math.round((Date.now() - t0) / 1000), 's, feed rimasti vecchi:', todo.join(',') || 'nessuno');
 }
+// Ritardi letti da fonti di volontari (Portogallo, Romania) o lente da lontano (Spagna): dalle sedi americane di Cloudflare dove capita questo programma
+// la fonte a volte non risponde e, senza una copia in quella sede, il paese restava tutto «senza dato» (Portogallo: 10 giri su 20 il 30.11.2026).
+// Qui si chiedono prima, con tre nuovi tentativi: una lettura riuscita lascia in quella sede una copia valida 10 minuti che la pagina poi trova.
+async function warmRt() {
+  const out = [];
+  for (const cc of ['pt', 'ro', 'es']) {
+    let ok = 0, n = 0, why = '';
+    for (; n < 4 && !ok; n++) {
+      if (n) await new Promise((r) => setTimeout(r, 4000));
+      try { const r = await fetch(SITE + '/api/' + cc + '/rt?dbg=1', { headers: { 'User-Agent': UA } }), t = await r.text(); if (r.ok && t.slice(0, 9) !== '{"error":') ok = 1; else why = r.status + ' ' + t.slice(0, 140); } catch (e) { why = String(e.message || e).slice(0, 80); }
+    }
+    out.push(cc + (ok ? (n > 1 ? ' al tentativo ' + n + ' (prima: ' + why + ')' : ' ok') : ' NON letto: ' + why));
+  }
+  console.log('ritardi letti prima della pagina:', out.join(' | '));
+}
 async function main() {
   await warmNo();
+  await warmRt();
   const { chromium } = require('playwright');   // qui e non in cima: le prove usano split() senza il browser
   const b = await chromium.launch();
   try {
