@@ -39,6 +39,75 @@ function bands(full) {
   }
   return out;
 }
+// ---- Ritardi del giro prima (dal 30.11.2026) ----
+// Una fonte che per un giro non risponde (Polonia, Portogallo, Paesi Bassi con 502; Norvegia rifiutata da Entur) lasciava quel paese tutto «senza dato»,
+// o senza treni, per tutti i visitatori fino al giro dopo. Se un paese esce con meno della metà dei ritardi noti del giro prima (o senza treni), i suoi treni
+// senza dato prendono il ritardo che avevano nell'istantanea di prima (quello della prossima fermata, messo su tutte le fermate; niente posizione comunicata);
+// se mancano del tutto si riprende il paese di prima, senza i treni arrivati. Al massimo KEEP_N giri di fila (campo «kept» del paese) e solo se
+// l'istantanea di prima ha meno di KEEP_AGE: poi il paese torna com'è uscito. Il file leggero di quei paesi si rifà dal completo (lightOf).
+const KEEP_N = 2, KEEP_AGE = 14 * 60000, AHEAD = 1500;
+const nextDelay = (t, T) => {   // ritardo (s) alla prossima fermata, come lo usa la mappa; null se senza dato
+  if (t[5] & 1) return null;
+  const b = t[7], s = t[8], m = s.length / 3; let i = 1; while (i < m - 1 && b + s[3 * i + 1] + s[3 * i + 2] <= T) i++;
+  return m < 2 ? null : s[3 * i + 2];
+};
+function lightOf(fc, ts) {   // treni del file leggero di un paese ricavati dal completo: stessa regola di TB.eu.snapshot() in js/eu-app.js
+  const now = ts / 1000, li = new Map(), LS = [], LT = [];
+  for (const t of fc.t) {
+    const b = t[7], s = t[8], m = s.length / 3, sc = (i) => b + s[3 * i + 1], ex = (i) => sc(i) + s[3 * i + 2];
+    if (m < 2 || ex(0) > now + AHEAD) continue;
+    let i0 = 0; while (i0 < m - 1 && ex(i0 + 1) <= now) i0++;
+    let i1 = Math.min(m - 1, i0 + 1); while (i1 < m - 1 && ex(i1) <= now + AHEAD) i1++;
+    const ls = [];
+    for (let k = i0; k <= i1; k++) {
+      const q = fc.s[s[3 * k]], kk = q[0] + '|' + q[1]; let i = li.get(kk);
+      if (i === undefined) { i = LS.length; li.set(kk, i); LS.push([q[0], q[1]]); }
+      ls.push(i, Math.round(sc(k) - now), s[3 * k + 2]);
+    }
+    LT.push([t[5], t[6], ls]);
+  }
+  return { s: LS, t: LT };
+}
+function carry(light, full, prev) {   // prev = file completo di prima (parti unite) o null. Cambia light e full sul posto; restituisce le righe per il log
+  const notes = [];
+  if (!prev || !prev.c || full.ts - prev.ts > KEEP_AGE || full.ts <= prev.ts) return notes;
+  const T = full.ts / 1000, TP = prev.ts / 1000, bNew = bands(full), bOld = bands(prev);
+  for (const cc of Object.keys(prev.c)) {
+    const pc = prev.c[cc], o = bOld[cc], knownOld = o ? o[0] + o[1] + o[2] : 0, kept = (pc.kept || 0) + 1;
+    if (knownOld < 10 || kept > KEEP_N || !full.c[cc] || !light.c[cc]) continue;
+    const fc = full.c[cc], n = bNew[cc], knownNew = n ? n[0] + n[1] + n[2] : 0;
+    if (knownNew * 2 >= knownOld) continue;
+    let how;
+    if (!fc.t.length) {   // paese senza treni: quello di prima, senza i treni arrivati da più di 5 minuti e senza posizioni comunicate
+      fc.s = pc.s; fc.t = pc.t.filter((t) => { const s = t[8], k = s.length - 3; return t[7] + s[k + 1] + s[k + 2] >= T - 300; }).map((t) => { const q = t.slice(); q[6] = 0; return q; });
+      how = fc.t.length + ' treni ripresi dal giro prima';
+    } else {
+      const old = new Map(); for (const t of pc.t) if (t[0]) old.set(t[0], t);
+      let k = 0;
+      for (const t of fc.t) {
+        if (!(t[5] & 1) || !t[0]) continue;
+        const q = old.get(t[0]), d = q ? nextDelay(q, TP) : null; if (d == null) continue;
+        const s = t[8]; for (let i = 2; i < s.length; i += 3) s[i] = d;
+        t[5] &= ~1; t[6] = 0; k++;
+      }
+      if (!k) continue;
+      how = k + ' treni col ritardo del giro prima';
+    }
+    fc.kept = kept; Object.assign(light.c[cc], lightOf(fc, full.ts));
+    notes.push(cc + ' ' + how + ' (giro ' + kept + ' di ' + KEEP_N + ', ritardi noti ' + knownNew + ' contro ' + knownOld + ')');
+  }
+  if (notes.length) { full.n = Object.values(full.c).reduce((a, c) => a + c.t.length, 0); light.n = Object.values(light.c).reduce((a, c) => a + c.t.length, 0); }
+  return notes;
+}
+async function prevFull() {   // il file completo pubblicato adesso (quello del giro prima), parti unite; null se manca o le parti non sono dello stesso istante
+  const get = async (name) => { const r = await fetch(SITE + '/api/live/eu/' + name + '?x=' + Date.now(), { headers: { 'User-Agent': 'railpulse-eu-snap' } }); if (!r.ok) return null; const b = Buffer.from(await r.arrayBuffer()); return JSON.parse(b[0] === 0x1f && b[1] === 0x8b ? zlib.gunzipSync(b) : b); };
+  try {
+    const l = await get('l'); if (!l || !l.ts) return null;
+    const out = { ts: l.ts, c: {} };
+    for (let i = 0; i < (l.parts || 1); i++) { const q = await get('f' + i); if (!q || q.ts !== l.ts) return null; Object.assign(out.c, q.c); }
+    return out;
+  } catch (e) { return null; }
+}
 async function put(name, obj, extra) {
   const gz = zlib.gzipSync(JSON.stringify(obj), { level: 9 });
   if (gz.length > 1900000) throw new Error(name + ': ' + gz.length + ' byte compressi, oltre il limite di una riga');
@@ -75,6 +144,7 @@ async function warm(p) {
   console.log('ritardi letti prima della pagina:', r.rt, '| sede', r.colo || '?');
 }
 async function main() {
+  const prev = await prevFull();
   const { chromium } = require('playwright');   // qui e non in cima: le prove usano split() senza il browser
   const b = await chromium.launch();
   try {
@@ -93,6 +163,8 @@ async function main() {
     while (Date.now() - t1 < 60000 && (fly > 0 || Date.now() - lastApi < 5000)) await p.waitForTimeout(500);
     console.log('attesa dei ritardi:', Math.round((Date.now() - t1) / 1000), 's, richieste in corso', fly);
     const { light, full } = await p.evaluate(() => { const s = TB.eu.snapshot(); return { light: s.light, full: s.full }; });
+    const kept = carry(light, full, prev);
+    console.log('ritardi tenuti dal giro prima:', kept.length ? kept.join(' | ') : 'nessuno' + (prev ? '' : ' (istantanea di prima non letta)'));
     const withTrains = Object.values(light.c).filter((c) => c.t.length).length;
     console.log('istantanea:', light.n, 'treni sulla mappa,', full.n, 'non ancora arrivati,', withTrains, 'paesi con treni,', light.done + '/' + light.all, 'caricati');
     const bd = bands(full);
@@ -114,4 +186,4 @@ async function main() {
   } finally { await b.close(); }
 }
 if (require.main === module) main().catch((e) => { console.error('istantanea saltata:', e.message); process.exit(1); });
-module.exports = { split, bands };
+module.exports = { split, bands, carry, lightOf };
