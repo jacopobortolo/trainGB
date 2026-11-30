@@ -47,42 +47,39 @@ async function put(name, obj, extra) {
   console.log(name + ':', gz.length, 'byte →', r.status, t);
   if (!r.ok) throw new Error(name + ' non salvato: ' + r.status + ' ' + t);
 }
-// Norvegia: la pagina chiede 8 feed di Entur insieme e Entur ne ammette pochi al minuto; dalla sede di Cloudflare dove capita questo programma (ogni
-// volta diversa, quasi mai visitata) uno o due tornavano come copia vecchia di ore e quei treni risultavano in orario (30.11.2026). Qui si leggono prima,
-// uno alla volta, e una copia vecchia si riprova finché è fresca (al massimo ~55 s): la pagina poi trova le copie appena lette.
-async function warmNo() {
-  const t0 = Date.now(), get = async (kind, d) => { try { const r = await fetch(SITE + '/api/no/' + kind + '?d=' + d, { headers: { 'User-Agent': UA } }); await r.arrayBuffer(); return r.ok && !/STALE/.test(r.headers.get('x-cache') || '') ? 1 : 0; } catch (e) { return 0; } };
-  let todo = ['VYG', 'GOA', 'FLT', 'SJN', 'BNR'], n = 0;
-  for (let round = 0; todo.length && Date.now() - t0 < 55000; round++) {
-    if (round) await new Promise((r) => setTimeout(r, 17000));
-    const left = []; for (const d of todo) { n++; if (!(await get('et', d))) left.push(d); }
-    todo = left;
-  }
-  for (const d of ['VYG', 'GOA', 'FLT']) { n++; await get('vm', d); }
-  console.log('norvegia, lettura prima della pagina:', n, 'richieste in', Math.round((Date.now() - t0) / 1000), 's, feed rimasti vecchi:', todo.join(',') || 'nessuno');
-}
-// Ritardi letti da fonti di volontari (Portogallo, Romania) o lente da lontano (Spagna): dalle sedi americane di Cloudflare dove capita questo programma
-// la fonte a volte non risponde e, senza una copia in quella sede, il paese restava tutto «senza dato» (Portogallo: 10 giri su 20 il 30.11.2026).
-// Qui si chiedono prima, con tre nuovi tentativi: una lettura riuscita lascia in quella sede una copia valida 10 minuti che la pagina poi trova.
-async function warmRt() {
-  const out = [];
-  for (const cc of ['pt', 'ro', 'es']) {
-    let ok = 0, n = 0, why = '';
-    for (; n < 4 && !ok; n++) {
-      if (n) await new Promise((r) => setTimeout(r, 4000));
-      try { const r = await fetch(SITE + '/api/' + cc + '/rt?dbg=1', { headers: { 'User-Agent': UA } }), t = await r.text(); if (r.ok && t.slice(0, 9) !== '{"error":') ok = 1; else why = r.status + ' ' + t.slice(0, 140); } catch (e) { why = String(e.message || e).slice(0, 80); }
+// Letture PRIMA della pagina, fatte DAL BROWSER (stessa connessione e quindi stessa sede di Cloudflare della pagina: fatte da Node finivano a volte in
+// un'altra sede e la pagina trovava copie vecchie o nessuna copia: Norvegia difettosa in 6 giri su 48 il pomeriggio del 30.11.2026).
+// Norvegia: la pagina chiede 8 feed di Entur insieme e Entur ne ammette pochi al minuto: qui si leggono uno alla volta e una copia vecchia o un errore
+// si riprova (al massimo ~55 s). Portogallo, Romania, Spagna: fonti che a tratti non rispondono, tre nuovi tentativi.
+async function warm(p) {
+  await p.goto(SITE + '/robots.txt', { waitUntil: 'domcontentloaded', timeout: 30000 });
+  const r = await p.evaluate(async () => {
+    const t0 = Date.now(), wait = (ms) => new Promise((r) => setTimeout(r, ms)); let colo = '';
+    const get = async (path) => { try { const r = await fetch(path, { cache: 'no-store' }), t = await r.text(); colo = (r.headers.get('cf-ray') || '').split('-').pop() || colo; return r.ok && !/STALE/.test(r.headers.get('x-cache') || '') && t.slice(0, 9) !== '{"error":' ? '' : r.status + ' ' + (r.headers.get('x-cache') || '') + ' ' + (r.ok ? '' : t.slice(0, 80)); } catch (e) { return String(e.message || e).slice(0, 60); } };
+    let todo = ['VYG', 'GOA', 'FLT', 'SJN', 'BNR'], n = 0;
+    for (let round = 0; todo.length && Date.now() - t0 < 55000; round++) {
+      if (round) await wait(17000);
+      const left = []; for (const d of todo) { n++; if (await get('/api/no/et?d=' + d)) left.push(d); }
+      todo = left;
     }
-    out.push(cc + (ok ? (n > 1 ? ' al tentativo ' + n + ' (prima: ' + why + ')' : ' ok') : ' NON letto: ' + why));
-  }
-  console.log('ritardi letti prima della pagina:', out.join(' | '));
+    for (const d of ['VYG', 'GOA', 'FLT']) { n++; await get('/api/no/vm?d=' + d); }
+    const no = n + ' richieste in ' + Math.round((Date.now() - t0) / 1000) + ' s, feed rimasti vecchi: ' + (todo.join(',') || 'nessuno'), rt = [];
+    for (const cc of ['pt', 'ro', 'es']) {
+      let k = 0, why = 'x';
+      for (; k < 4 && why; k++) { if (k) await wait(4000); why = await get('/api/' + cc + '/rt?dbg=1'); }
+      rt.push(cc + (why ? ' NON letto: ' + why : k > 1 ? ' al tentativo ' + k : ' ok'));
+    }
+    return { no, rt: rt.join(' | '), colo };
+  });
+  console.log('norvegia, lettura prima della pagina:', r.no);
+  console.log('ritardi letti prima della pagina:', r.rt, '| sede', r.colo || '?');
 }
 async function main() {
-  await warmNo();
-  await warmRt();
   const { chromium } = require('playwright');   // qui e non in cima: le prove usano split() senza il browser
   const b = await chromium.launch();
   try {
     const p = await (await b.newContext({ viewport: { width: 1100, height: 800 }, serviceWorkers: 'block', userAgent: UA })).newPage();
+    await warm(p).catch((e) => console.log('lettura prima della pagina non riuscita:', String(e.message || e).slice(0, 120)));
     const api = [];   // risposte delle fonti: quelle non buone o servite da una copia vecchia finiscono nel log
     let fly = 0, lastApi = Date.now();   // richieste /api in corso: l'istantanea si scrive quando la pagina ha smesso di chiedere dati
     const isApi = (q) => q.url().indexOf('/api/') >= 0, end = (q) => { if (isApi(q)) { fly = Math.max(0, fly - 1); lastApi = Date.now(); } };
