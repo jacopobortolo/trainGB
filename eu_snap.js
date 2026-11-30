@@ -47,7 +47,22 @@ async function put(name, obj, extra) {
   console.log(name + ':', gz.length, 'byte →', r.status, t);
   if (!r.ok) throw new Error(name + ' non salvato: ' + r.status + ' ' + t);
 }
+// Norvegia: la pagina chiede 8 feed di Entur insieme e Entur ne ammette pochi al minuto; dalla sede di Cloudflare dove capita questo programma (ogni
+// volta diversa, quasi mai visitata) uno o due tornavano come copia vecchia di ore e quei treni risultavano in orario (30.11.2026). Qui si leggono prima,
+// uno alla volta, e una copia vecchia si riprova finché è fresca (al massimo ~55 s): la pagina poi trova le copie appena lette.
+async function warmNo() {
+  const t0 = Date.now(), get = async (kind, d) => { try { const r = await fetch(SITE + '/api/no/' + kind + '?d=' + d, { headers: { 'User-Agent': UA } }); await r.arrayBuffer(); return r.ok && !/STALE/.test(r.headers.get('x-cache') || '') ? 1 : 0; } catch (e) { return 0; } };
+  let todo = ['VYG', 'GOA', 'FLT', 'SJN', 'BNR'], n = 0;
+  for (let round = 0; todo.length && Date.now() - t0 < 55000; round++) {
+    if (round) await new Promise((r) => setTimeout(r, 17000));
+    const left = []; for (const d of todo) { n++; if (!(await get('et', d))) left.push(d); }
+    todo = left;
+  }
+  for (const d of ['VYG', 'GOA', 'FLT']) { n++; await get('vm', d); }
+  console.log('norvegia, lettura prima della pagina:', n, 'richieste in', Math.round((Date.now() - t0) / 1000), 's, feed rimasti vecchi:', todo.join(',') || 'nessuno');
+}
 async function main() {
+  await warmNo();
   const { chromium } = require('playwright');   // qui e non in cima: le prove usano split() senza il browser
   const b = await chromium.launch();
   try {
