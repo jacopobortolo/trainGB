@@ -53,10 +53,17 @@ async function main() {
   try {
     const p = await (await b.newContext({ viewport: { width: 1100, height: 800 }, serviceWorkers: 'block', userAgent: UA })).newPage();
     const api = [];   // risposte delle fonti: quelle non buone o servite da una copia vecchia finiscono nel log
+    let fly = 0, lastApi = Date.now();   // richieste /api in corso: l'istantanea si scrive quando la pagina ha smesso di chiedere dati
+    const isApi = (q) => q.url().indexOf('/api/') >= 0, end = (q) => { if (isApi(q)) { fly = Math.max(0, fly - 1); lastApi = Date.now(); } };
+    p.on('request', (q) => { if (isApi(q)) { fly++; lastApi = Date.now(); } }); p.on('requestfinished', end); p.on('requestfailed', end);
     p.on('response', (r) => { const u = r.url(); if (u.indexOf('/api/') < 0) return; const h = r.headers(); api.push([u.replace(SITE, ''), r.status(), h['x-cache'] || '', h['cf-ray'] ? h['cf-ray'].split('-').pop() : '']); });
     await p.goto(SITE + '/europe?l=en&live=1', { waitUntil: 'domcontentloaded', timeout: 60000 });
     await p.waitForFunction(() => window.TB && TB.eu && TB.eu.snapshot && TB.eu.countries.size >= 40 && [...TB.eu.countries.values()].every((c) => c.firstDone), null, { timeout: 150000 });
-    await p.waitForTimeout(12000);   // i ritardi che arrivano dopo l'orario (Francia, Spagna, Germania…) e i doppioni ai confini
+    // i ritardi arrivano dopo l'orario (Francia, Spagna, Germania…) e i treni in forte ritardo si recuperano dalle fette delle ore prima con altre
+    // richieste: si aspetta che per 5 secondi non ci sia nessuna richiesta /api in corso (almeno 12 s, al massimo 60), non un tempo fisso
+    const t1 = Date.now(); await p.waitForTimeout(12000);
+    while (Date.now() - t1 < 60000 && (fly > 0 || Date.now() - lastApi < 5000)) await p.waitForTimeout(500);
+    console.log('attesa dei ritardi:', Math.round((Date.now() - t1) / 1000), 's, richieste in corso', fly);
     const { light, full } = await p.evaluate(() => { const s = TB.eu.snapshot(); return { light: s.light, full: s.full }; });
     const withTrains = Object.values(light.c).filter((c) => c.t.length).length;
     console.log('istantanea:', light.n, 'treni sulla mappa,', full.n, 'non ancora arrivati,', withTrains, 'paesi con treni,', light.done + '/' + light.all, 'caricati');
