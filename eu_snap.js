@@ -21,6 +21,24 @@ function split(full) {   // paesi in parti sotto PART byte di JSON; un paese da 
   parts.push(cur);
   return parts.map((c, i) => ({ v: full.v, ts: full.ts, part: i, c }));
 }
+// fasce di ritardo per paese come le conta la mappa (ritardo alla prossima fermata): [in orario, 2–5, oltre 5, senza dato]. Va nel log di ogni giro:
+// se un paese ha i treni ma nessun ritardo, la fonte ha dato al programma una copia vecchia o i ritardi non erano ancora arrivati.
+function bands(full) {
+  const T = full.ts / 1000, out = {};
+  for (const cc of Object.keys(full.c)) {
+    const k = [0, 0, 0, 0];
+    for (const t of full.c[cc].t) {
+      if (t[5] & 2) continue;
+      const b = t[7], s = t[8], m = s.length / 3, ex = (i) => b + s[3 * i + 1] + s[3 * i + 2];
+      if (m < 2 || T < ex(0) || T > ex(m - 1)) continue;
+      let i = 1; while (i < m - 1 && ex(i) <= T) i++;
+      const d = s[3 * i + 2] / 60;
+      if (t[5] & 1) k[3]++; else if (d > 5) k[2]++; else if (d >= 2) k[1]++; else k[0]++;
+    }
+    if (k[0] + k[1] + k[2] + k[3]) out[cc] = k;
+  }
+  return out;
+}
 async function put(name, obj, extra) {
   const gz = zlib.gzipSync(JSON.stringify(obj), { level: 9 });
   if (gz.length > 1900000) throw new Error(name + ': ' + gz.length + ' byte compressi, oltre il limite di una riga');
@@ -34,12 +52,19 @@ async function main() {
   const b = await chromium.launch();
   try {
     const p = await (await b.newContext({ viewport: { width: 1100, height: 800 }, serviceWorkers: 'block', userAgent: UA })).newPage();
+    const api = [];   // risposte delle fonti: quelle non buone o servite da una copia vecchia finiscono nel log
+    p.on('response', (r) => { const u = r.url(); if (u.indexOf('/api/') < 0) return; const h = r.headers(); api.push([u.replace(SITE, ''), r.status(), h['x-cache'] || '', h['cf-ray'] ? h['cf-ray'].split('-').pop() : '']); });
     await p.goto(SITE + '/europe?l=en&live=1', { waitUntil: 'domcontentloaded', timeout: 60000 });
     await p.waitForFunction(() => window.TB && TB.eu && TB.eu.snapshot && TB.eu.countries.size >= 40 && [...TB.eu.countries.values()].every((c) => c.firstDone), null, { timeout: 150000 });
     await p.waitForTimeout(12000);   // i ritardi che arrivano dopo l'orario (Francia, Spagna, Germania…) e i doppioni ai confini
     const { light, full } = await p.evaluate(() => { const s = TB.eu.snapshot(); return { light: s.light, full: s.full }; });
     const withTrains = Object.values(light.c).filter((c) => c.t.length).length;
     console.log('istantanea:', light.n, 'treni sulla mappa,', full.n, 'non ancora arrivati,', withTrains, 'paesi con treni,', light.done + '/' + light.all, 'caricati');
+    const bd = bands(full);
+    console.log('fasce:', Object.keys(bd).map((cc) => cc + ' ' + bd[cc].join('/')).join(' | '));
+    const odd = api.filter((a) => a[1] !== 200 || /STALE/.test(a[2]));
+    console.log('risposte /api:', api.length, '| sede', (api.find((a) => a[3]) || [])[3] || '?', '| non buone o vecchie:', odd.length, odd.slice(0, 30).map((a) => a[0].slice(0, 60) + ' ' + a[1] + ' ' + a[2]).join(' ; '));
+    console.log('norvegia:', api.filter((a) => a[0].indexOf('/api/no/') === 0).map((a) => a[0].slice(8) + ' ' + a[1] + ' ' + a[2]).join(' ; '));
     if (light.done < light.all) throw new Error('paesi non tutti caricati');
     if (light.n < 200 || withTrains < 15) throw new Error('troppo pochi treni o paesi: resta l\'istantanea di prima');
     const parts = split(full); light.parts = parts.length;
@@ -54,4 +79,4 @@ async function main() {
   } finally { await b.close(); }
 }
 if (require.main === module) main().catch((e) => { console.error('istantanea saltata:', e.message); process.exit(1); });
-module.exports = { split };
+module.exports = { split, bands };
