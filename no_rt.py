@@ -15,6 +15,9 @@ import requests
 SITE = os.environ.get('SITE', 'https://railpulse.ch')
 HDR = {'ET-Client-Name': 'railpulse-railpulse', 'Accept-Encoding': 'gzip', 'User-Agent': 'RailPulse/1.0 (+https://railpulse.ch)'}
 OPS = ['VYG', 'GOA', 'FLT', 'BNR', 'SJN', 'SJV']   # SJV = SJ Stoccolma–Oslo (dall'1.12.2026)   # SJ Nord: dal 25.11.2026 il feed BNR è vuoto e i treni del nord stanno in SJN (prima il contrario)
+# Feed piccoli (BNR vuoto dal 25.11, SJV: 10 treni al giorno, di notte vuoto): se Entur non li dà si carica lo stesso. Dall'1.12.2026: la notte del 30.11 SJV ha
+# risposto 502 in 14 giri su 50 e ogni volta il lavoro falliva senza caricare niente, quindi anche i treni di Vy restavano vecchi.
+OPTIONAL = {'BNR', 'SJV'}
 
 
 def tag(x, t):
@@ -73,7 +76,7 @@ def journey(x):
 
 
 def main():
-    d, ok = {}, 0
+    d, ok, skip = {}, 0, []
     for i, op in enumerate(OPS):
         r = None
         for attempt in range(3):                # un gestore che non risponde si riprova: caricando senza di lui i suoi treni sparirebbero dal registro
@@ -86,6 +89,8 @@ def main():
                 r = None
                 time.sleep(15)
         if r is None:
+            if op in OPTIONAL:
+                skip.append(op)
             continue
         ok += 1
         n = 0
@@ -95,8 +100,10 @@ def main():
                 d[k] = v
                 n += 1
         print(op, len(r.content) // 1000, 'kB,', n, 'treni')
-    if ok < len(OPS):
+    if ok < len(OPS) - len(skip):
         sys.exit('manca il feed di un gestore: non carico (resta il dato di prima)')
+    if skip:
+        print('feed piccoli non letti, carico lo stesso:', ','.join(skip))
     body = json.dumps({'ts': int(time.time() * 1000), 'd': d}, separators=(',', ':'))
     key = os.environ.get('SOCIAL_CRON_KEY', '')
     if not key:
