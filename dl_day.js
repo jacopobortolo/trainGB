@@ -477,7 +477,7 @@ function toHour(day, now = Date.now()) {
 }
 // Norvegia: fino al 25.11.2026 l'orario del giorno conteneva anche gli autobus sostitutivi («no:VYG:ServiceJourney:BUS-1923_…», 500 su 2029): non sono treni
 // Svezia (1.12.2026): i treni SJ 98/99 nell'orario arrivano a Narvik (fermate «No.*» da Trafiklab, senza dati di Trafikverket): nel riepilogo e nello storico
-// si fermano a Riksgränsen come prima (stessa chiave del treno, arrivo con l'ora reale).
+// si fermano a Riksgränsen come prima (stessa chiave del treno, arrivo con l'ora reale). Lo storico mostra la corsa intera (r.full), senza ritardi per le fermate norvegesi.
 function trimNo(r) {
   if (!Array.isArray(r)) return r;
   const st = []; for (let i = 4; i + 2 < r.length; i += 3) st.push(i);
@@ -488,6 +488,7 @@ function trimNo(r) {
   if (b - a < 1) return [];
   const off = a ? r[st[a] + 1] : 0, out = [r[0], r[1], r[2], r[3] + off];
   for (let j = a; j <= b; j++) out.push(r[st[j]], r[st[j] + 1] - off, r[st[j] + 2] - off);
+  out.full = r; out.cut = [a, st.length - 1 - b];   // lo storico (tools/trn_build.js) mostra comunque tutta la corsa, fino a Narvik
   return out;
 }
 const realRows = (cc, t) => (cc === 'no' ? (t || []).filter((r) => !String(r[0]).includes(':BUS-')) : cc === 'se' ? (t || []).map(trimNo).filter((r) => r.length) : t || []);
