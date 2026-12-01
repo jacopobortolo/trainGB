@@ -59,7 +59,13 @@ function trainsDay(cc, rows, reg, pos, bor) {
     // all'ultima fermata vale il ritardo all'arrivo (anche i dati comunicati subito dopo l'arrivo, come in dl_day.js): prima l'ultima fermata mostrava
     // l'ultima previsione prima del passaggio (REG 12590 del 23.11: +15 a Roma Termini, arrivo +13)
     const dl = fin.c ? null : bdl || perStop(cc, r, reg, pos); if (dl && fin.d != null) dl[dl.length - 1] = fin.d;
-    out.push({ k: trnKey(o, tm[0], d), sh: trnShard(cc, o, d), n, ids, tm, f: fin.c ? -999 : fin.d, c: fin.c, dl });
+    const x = { k: trnKey(o, tm[0], d), sh: trnShard(cc, o, d), n, ids, tm, f: fin.c ? -999 : fin.d, c: fin.c, dl };
+    if (r.full) {   // Svezia, linea di Narvik: chiave e ritardo fino a Riksgränsen, ma fermate e orari di tutta la corsa (le norvegesi senza ritardo)
+      const f = r.full; x.ids = []; x.tm = [];
+      for (let i = 4; i + 2 < f.length; i += 3) { x.ids.push(trnSid(f[i])); x.tm.push(trnHm(cc, (f[3] + (i === 4 ? f[i + 2] : f[i + 1])) * 1000)); }
+      if (dl) x.dl = new Array(r.cut[0]).fill(null).concat(dl, new Array(r.cut[1]).fill(null));
+    }
+    out.push(x);
   }
   return out;
 }
