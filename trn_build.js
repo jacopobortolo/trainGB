@@ -47,7 +47,7 @@ function numOf(cc, r, reg) {
 function trainsDay(cc, rows, reg, pos, bor) {
   const out = [];
   if (cc === 'uk') D.joinUk(rows, reg);   // bacheche + istantanea oraria, in ordine di tempo (tools/dl_day.js)
-  for (const r of rows) {
+  for (const r of rows) {   // Svezia: fermate norvegesi della linea di Narvik già tolte da realRows (tools/dl_day.js)
     if (!Array.isArray(r) || r.length < 10) continue;
     let fin = D.finalOf(cc, r, reg, pos), bdl = null;
     if (fin.d == null && !fin.c && bor) { const b = bor(cc, r); if (b) { fin = { d: b.d, c: false }; bdl = b.dl; } }   // treno di confine senza dato: ritardo a ogni fermata dalla copia nel paese vicino (tools/dl_day.js)
