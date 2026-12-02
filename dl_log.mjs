@@ -1657,9 +1657,14 @@ function fakeDb(mem, appended) {
       const [k] = keyOf(sql, a);
       return mem.get(k) || null;
     },
+    // «k LIKE 'x%'» e «k IN ('a','b')» (il lettore francese cerca così i ritardi SIRI: senza, dal 26.11 al 2.12.2026 RER e Transilien restavano fuori dal registro).
+    // Una ricerca che non si riconosce è un errore, non un elenco vuoto: un elenco vuoto si scambia per «nessun dato».
     async all() {
-      const m = /LIKE\s+'([^'%]+)%'/i.exec(sql);
-      return { results: m ? [...mem].filter(([k]) => k.startsWith(m[1])).map(([k, v]) => ({ k, ts: v.ts, body: v.body })) : [] };
+      const m = /LIKE\s+'([^'%]+)%'/i.exec(sql), n = /\bIN\s*\(([^)]*)\)/i.exec(sql);
+      if (!m && !n) throw new Error("database finto: ricerca non prevista: " + sql);
+      let ai = 0;
+      const set = n && new Set(n[1].split(",").map((q) => q.trim()).map((q) => q === "?" ? a[ai++] : q.replace(/^'|'$/g, "")));
+      return { results: [...mem].filter(([k]) => m ? k.startsWith(m[1]) : set.has(k)).map(([k, v]) => ({ k, ts: v.ts, body: v.body })) };
     },
     async run() {
       if (!/^\s*INSERT/i.test(sql)) return { meta: {} };
