@@ -1241,7 +1241,7 @@ var H = {
 var GPS = /* @__PURE__ */ new Set(["gr", "ee"]);
 for (const cc of ["si", "sk", "ro", "pt", "hu", "hr"]) H[cc] = (r, u, e, c) => rtxRt(cc, r, u, e, c);
 var D1 = { de: "tt:de-rt", it: "tt:it-rt", dk: "tt:dk-rt", lv: "tt:lv-rt", uk: "tt:uk-rt", no: "tt:no-rt" };
-var GROUPS = [["es", "si", "sk", "ie"], ["fr", "bg", "lu", "be"], ["nl", "ro", "fi", "hr"], ["pl", "gr", "at"], ["cz", "pt", "hu", "ee"], ["de", "it", "dk", "lv", "uk", "no"], ["se", "at"]];
+var GROUPS = [["es", "si", "sk", "ie"], ["fr", "bg", "lu", "be"], ["nl", "ro", "hr"], ["pl", "gr", "at"], ["cz", "pt", "hu", "ee"], ["de", "it", "dk", "lv", "uk", "no"], ["se", "at"]];
 var KEEP_MS2 = 14 * 864e5;
 function ukBoardDelays(rows, now) {
   const out = {}, seen = {};
