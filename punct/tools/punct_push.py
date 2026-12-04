@@ -51,7 +51,8 @@ def check(new, old, force):
     if frm != dt.date(new['y'], 1, 1): bad.append('il periodo non comincia il 1° gennaio: ' + new['frm'])
     if to.year != new['y'] or to.day != calendar.monthrange(to.year, to.month)[1]: bad.append("il periodo non finisce l'ultimo giorno di un mese: " + new['to'])
     ms = [m[0] for m in new.get('months') or []]
-    if ms != list(range(1, to.month + 1)): bad.append('mesi non di fila da gennaio a %d: %s' % (to.month, ms))
+    gaps = set(new.get('gaps') or [])   # mesi senza dati dichiarati dalla fonte (Cechia: maggio 2026): ammessi solo se elencati
+    if ms != [k for k in range(1, to.month + 1) if k not in gaps] or len(gaps) > 3: bad.append('mesi non di fila da gennaio a %d: %s (buchi dichiarati %s)' % (to.month, ms, sorted(gaps)))
     for m, p in new.get('months') or []:
         if p is None or not 30 <= p <= 100: bad.append('mese %d con puntualità %s' % (m, p))
     if not new.get('n') or not new.get('lines') or not new.get('stations'): bad.append('numeri mancanti (arrivi, linee o stazioni)')

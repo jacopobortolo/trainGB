@@ -1,6 +1,6 @@
 """Aggiornamento di una pagina di puntualità (lavoro su GitHub, repository pubblico trainGB, workflow punct.yml; anche a mano in locale).
 
-  python tools/punct_update.py <ch|be|fi|nl|de|it|no> <cartella dei riassunti> [anno] [--force] [--dry]
+  python tools/punct_update.py <ch|be|fi|nl|de|it|no|cz> <cartella dei riassunti> [anno] [--force] [--dry]
 
 1. Guarda fino a che mese arriva la pagina ONLINE: se è già all'ultimo mese intero non fa niente (esce 0, «niente di nuovo»).
 2. Altrimenti lancia lo script del paese, che scarica solo i mesi che mancano e riscrive js/punct-…js e data/…csv.
@@ -16,9 +16,10 @@ Cartella dei riassunti (una per paese, tenuta come file della «release» punct-
   ch  ist-cube/ (anni prima) + ist-cube-h/ (anno in corso)        be  cube/ + ptcar-names.json
   fi  cube/ + stations.json        nl  cube/ + stations-*.csv        de  cube/ + bv-cube/ + stada.json
   it  cube/ (l'archivio di TrainStats, 1,8 GB, si scarica solo quando manca un mese e poi si cancella)
+  cz  cube/ + stops.csv (i giorni grezzi di RtView si scaricano solo per i mesi nuovi, uno ogni 5 s come chiesto dall'autore, e sul lavoro si cancellano dopo il riassunto)
   no  q-years-<anno>.json (MAI rifatto: ~100 GB di BigQuery), q-cur/q-ycur dell'ultimo mese, quays.csv, ends-<anno>.csv, se-outline.json
 La Norvegia ha bisogno della chiave BigQuery (variabile BQ_KEY = percorso del file): senza, si salta senza errore."""
-import calendar, datetime as dt, glob, os, subprocess, sys, urllib.request
+import calendar, datetime as dt, glob, os, shutil, subprocess, sys, urllib.request
 import punct_push
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -90,11 +91,16 @@ def country(cc, src, Y, m):
             if os.environ.get('GITHUB_ACTIONS') and os.path.exists(z): os.remove(z)   # in locale lo zip resta
     elif cc == 'no':
         run('no_punct.py', src, y)
+    elif cc == 'cz':
+        try:
+            run('cz_punct.py', src, y, '-j', '2')
+        finally:   # i giorni grezzi (~2,6 MB l'uno) non vanno nel file dei riassunti
+            if os.environ.get('GITHUB_ACTIONS'): shutil.rmtree(os.path.join(src, 'days'), ignore_errors=True)
 
 
 def main():
     a = [x for x in sys.argv[1:] if not x.startswith('-')]
-    if len(a) < 2 or a[0] not in ('ch', 'be', 'fi', 'nl', 'de', 'it', 'no'): sys.exit(__doc__)
+    if len(a) < 2 or a[0] not in ('ch', 'be', 'fi', 'nl', 'de', 'it', 'no', 'cz'): sys.exit(__doc__)
     cc, src = a[0], a[1]; Y = int(a[2]) if len(a) > 2 else 2026
     force, dry, drop = '--force' in sys.argv, '--dry' in sys.argv, '--drop' in sys.argv
     if drop and not dry: sys.exit('--drop solo con --dry')
