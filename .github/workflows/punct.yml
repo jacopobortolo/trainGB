@@ -17,6 +17,9 @@ on:
       dry:
         description: '1 = non carica niente sul sito'
         default: ''
+      drop:
+        description: '1 = prova: toglie il riassunto dell''ultimo mese e lo rifà (solo con dry=1)'
+        default: ''
 permissions:
   contents: write
 concurrency:
@@ -57,7 +60,7 @@ jobs:
         run: |
           mkdir -p work && cd work
           gh release download punct-data -R "$GITHUB_REPOSITORY" -p "punct-${{ matrix.cc }}.tar.gz"
-          tar xzf "punct-${{ matrix.cc }}.tar.gz" && rm "punct-${{ matrix.cc }}.tar.gz"
+          tar xzf "punct-${{ matrix.cc }}.tar.gz" && mv "punct-${{ matrix.cc }}.tar.gz" "$RUNNER_TEMP/prev.tar.gz"
           ls
       - name: Aggiorna
         id: up
@@ -67,12 +70,15 @@ jobs:
           BQ_KEY_JSON: ${{ secrets.BQ_KEY_JSON }}
         run: |
           if [ -n "$BQ_KEY_JSON" ]; then printf '%s' "$BQ_KEY_JSON" > "$RUNNER_TEMP/bq.json"; export BQ_KEY="$RUNNER_TEMP/bq.json"; fi
-          A=""; [ "${{ github.event.inputs.force }}" = "1" ] && A="$A --force"; [ "${{ github.event.inputs.dry }}" = "1" ] && A="$A --dry"
+          A=""; [ "${{ github.event.inputs.force }}" = "1" ] && A="$A --force"; [ "${{ github.event.inputs.dry }}" = "1" ] && A="$A --dry"; [ "${{ github.event.inputs.drop }}" = "1" ] && A="$A --drop"
           python -X utf8 punct/tools/punct_update.py "${{ matrix.cc }}" "work/${{ matrix.cc }}" "$YEAR" $A
       - name: Salva i riassunti nuovi
-        if: steps.up.outputs.changed == '1' && github.event.inputs.dry != '1'
+        # anche se il caricamento è stato fermato da un controllo: il mese riassunto non si riscarica al giro dopo.
+        # La versione di prima resta come punct-<cc>-prev.tar.gz
+        if: always() && steps.up.outputs.changed == '1' && github.event.inputs.dry != '1'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          cp "$RUNNER_TEMP/prev.tar.gz" "punct-${{ matrix.cc }}-prev.tar.gz" && gh release upload punct-data "punct-${{ matrix.cc }}-prev.tar.gz" -R "$GITHUB_REPOSITORY" --clobber
           cd work && tar czf "punct-${{ matrix.cc }}.tar.gz" "${{ matrix.cc }}"
           gh release upload punct-data "punct-${{ matrix.cc }}.tar.gz" -R "$GITHUB_REPOSITORY" --clobber

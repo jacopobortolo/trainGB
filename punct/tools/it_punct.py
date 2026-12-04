@@ -168,8 +168,8 @@ def main():
     J = int(sys.argv[sys.argv.index('-j') + 1]) if '-j' in sys.argv else 4
     if '-j' in sys.argv: a = [x for x in a if x != str(J)]
     src = a[0]; Y = int(a[1]) if len(a) > 1 else 2026
-    z = zipfile.ZipFile(os.path.join(src, 'trainstats.zip'))
-    yms = {m.group(1) + m.group(2) for n in z.namelist() for m in [re.search(r'dati_(\d{4})_(\d\d)_\d\d\.zip$', n)] if m}
+    zp = os.path.join(src, 'trainstats.zip')   # senza l'archivio si lavora sui soli mesi già riassunti
+    yms = {m.group(1) + m.group(2) for n in zipfile.ZipFile(zp).namelist() for m in [re.search(r'dati_(\d{4})_(\d\d)_\d\d\.zip$', n)] if m} if os.path.exists(zp) else set()
     md = os.path.join(src, 'mega')
     if os.path.isdir(md):
         for n in os.listdir(md):

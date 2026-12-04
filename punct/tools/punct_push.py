@@ -28,9 +28,13 @@ def parse(txt):
     return json.loads(txt[i:txt.rindex(';')])
 
 
+KV = {}   # nome -> True se il sito lo serve già dal caricamento (X-Source: kv), False se è ancora il file di riserva del sito
+
+
 def live(name):
     try:
         with urllib.request.urlopen(urllib.request.Request(SITE + '/data/' + name + '?x=' + str(int(dt.datetime.now().timestamp())), headers={'User-Agent': UA}), timeout=120) as r:
+            KV[name] = r.headers.get('X-Source') == 'kv'
             return r.read()
     except urllib.error.HTTPError as e:
         if e.code == 404: return None
@@ -91,7 +95,8 @@ def main():
     for f in files:
         name = os.path.basename(f); body = open(f, 'rb').read()
         was = live(name)
-        if was is not None and hashlib.sha256(was).digest() == hashlib.sha256(body).digest(): continue
+        # uguale e già caricato: niente; uguale ma ancora file di riserva: si carica una volta, così il sito sa fino a quando arriva la pagina
+        if was is not None and hashlib.sha256(was).digest() == hashlib.sha256(body).digest() and KV.get(name): continue
         if dry: print('  caricherei', name, len(body), 'byte'); sent += 1; continue
         req = urllib.request.Request(SITE + '/api/punct/' + name, data=body, method='PUT', headers={'Authorization': 'Bearer ' + key, 'User-Agent': UA,
                                      'Content-Type': 'application/javascript' if name.endswith('.js') else 'text/csv'})

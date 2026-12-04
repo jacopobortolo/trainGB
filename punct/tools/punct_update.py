@@ -2,12 +2,15 @@
 
   python tools/punct_update.py <ch|be|fi|nl|de|it|no> <cartella dei riassunti> [anno] [--force] [--dry]
 
-1. Guarda se il riassunto dell'ultimo mese intero c'è già nella cartella: se sì non fa niente (esce 0, «niente di nuovo»).
+1. Guarda fino a che mese arriva la pagina ONLINE: se è già all'ultimo mese intero non fa niente (esce 0, «niente di nuovo»).
 2. Altrimenti lancia lo script del paese, che scarica solo i mesi che mancano e riscrive js/punct-…js e data/…csv.
    Se la fonte non ha ancora pubblicato il mese, i numeri restano quelli di prima.
 3. Carica i file cambiati sul sito con tools/punct_push.py (controlli sui numeri compresi; --dry = non carica).
-Scrive «changed=1» in $GITHUB_OUTPUT quando la cartella dei riassunti è cambiata (il lavoro la salva di nuovo).
---force lancia lo script del paese anche se il mese c'è già (per rifare i file dopo una correzione al calcolo).
+Scrive «changed=1» in $GITHUB_OUTPUT appena la cartella dei riassunti ha un mese nuovo, PRIMA del caricamento: se un controllo
+ferma il caricamento il riassunto è salvato lo stesso e il giro dopo non riscarica il mese.
+--force lancia lo script del paese anche se il sito è già aggiornato (per rifare i file dopo una correzione al calcolo).
+--drop (solo prove, sempre con --dry) cancella prima il riassunto dell'ultimo mese presente, così il giro lo riscarica e lo ricalcola:
+prova lo scaricamento e il riassunto sulla macchina del lavoro senza toccare niente.
 
 Cartella dei riassunti (una per paese, tenuta come file della «release» punct-data di trainGB):
   ch  ist-cube/ (anni prima) + ist-cube-h/ (anno in corso)        be  cube/ + ptcar-names.json
@@ -15,7 +18,8 @@ Cartella dei riassunti (una per paese, tenuta come file della «release» punct-
   it  cube/ (l'archivio di TrainStats, 1,8 GB, si scarica solo quando manca un mese e poi si cancella)
   no  q-years-<anno>.json (MAI rifatto: ~100 GB di BigQuery), q-cur/q-ycur dell'ultimo mese, quays.csv, ends-<anno>.csv, se-outline.json
 La Norvegia ha bisogno della chiave BigQuery (variabile BQ_KEY = percorso del file): senza, si salta senza errore."""
-import datetime as dt, os, subprocess, sys, urllib.request
+import calendar, datetime as dt, glob, os, subprocess, sys, urllib.request
+import punct_push
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 IT_ZIP = 'https://www.dropbox.com/scl/fo/uv5rz6y6gqpkpciyymg0b/ALu4uc7oD0v_iGdFsSYYJZE?rlkey=smo0xhqe4ha7bxjnwfsooagg3&dl=1'
@@ -29,13 +33,24 @@ def target(Y, today=None):
     return (e.year, e.month) if e.year == Y else None
 
 
-def have(cc, src, Y, m):
+def cube_path(cc, src, Y, m):
     ym = '%d%02d' % (Y, m)
-    if cc == 'ch': return os.path.exists(os.path.join(src, 'ist-cube-h', 'c%s.pkl' % ym))
-    if cc == 'no':
-        import calendar
-        return os.path.exists(os.path.join(src, 'q-cur-%d-%d-%02d-%02d.json' % (Y, Y, m, calendar.monthrange(Y, m)[1])))
-    return os.path.exists(os.path.join(src, 'cube', 'c%s.pkl' % ym))
+    if cc == 'ch': return os.path.join(src, 'ist-cube-h', 'c%s.pkl' % ym)
+    if cc == 'no': return os.path.join(src, 'q-cur-%d-%d-%02d-%02d.json' % (Y, Y, m, calendar.monthrange(Y, m)[1]))
+    return os.path.join(src, 'cube', 'c%s.pkl' % ym)
+
+
+def have(cc, src, Y, m): return os.path.exists(cube_path(cc, src, Y, m))
+
+
+def online_month(cc, Y):
+    """Mese a cui arriva la pagina online (0 se non c'è o è di un altro anno)."""
+    try:
+        b = punct_push.live(('punct-%d.js' % Y) if cc == 'ch' else 'punct-%s-%d.js' % (cc, Y))
+        d = punct_push.parse(b.decode('utf-8')) if b else None
+        return int(d['to'][5:7]) if d and d.get('y') == Y else 0
+    except Exception as e:
+        print('pagina online non leggibile:', e); return 0
 
 
 def run(*a):
@@ -68,7 +83,8 @@ def country(cc, src, Y, m):
     elif cc == 'it':
         z = os.path.join(src, 'trainstats.zip')
         try:
-            if not os.path.exists(z): fetch(IT_ZIP, z)
+            # l'archivio (1,8 GB, Dropbox di un volontario) si scarica solo se manca il riassunto di un mese: una volta al mese
+            if not os.path.exists(z) and not have(cc, src, Y, m): fetch(IT_ZIP, z)
             run('it_punct.py', src, y, '-j', '3')
         finally:
             if os.environ.get('GITHUB_ACTIONS') and os.path.exists(z): os.remove(z)   # in locale lo zip resta
@@ -80,20 +96,26 @@ def main():
     a = [x for x in sys.argv[1:] if not x.startswith('-')]
     if len(a) < 2 or a[0] not in ('ch', 'be', 'fi', 'nl', 'de', 'it', 'no'): sys.exit(__doc__)
     cc, src = a[0], a[1]; Y = int(a[2]) if len(a) > 2 else 2026
-    force, dry = '--force' in sys.argv, '--dry' in sys.argv
+    force, dry, drop = '--force' in sys.argv, '--dry' in sys.argv, '--drop' in sys.argv
+    if drop and not dry: sys.exit('--drop solo con --dry')
     t = target(Y)
     if not t: print(cc, 'nessun mese intero per il', Y); return
+    if cc == 'no' and not os.environ.get('BQ_KEY') and not have(cc, src, *t):   # con le risposte già salvate la chiave non serve
+        print('no: manca la chiave BigQuery (BQ_KEY) e il %02d.%d non è ancora stato chiesto: saltata' % (t[1], t[0])); return
+    if drop:
+        last = [k for k in range(t[1], 0, -1) if have(cc, src, Y, k)][:1]
+        if not last or cc in ('no', 'it'): sys.exit('--drop: niente da togliere per ' + cc)
+        os.remove(cube_path(cc, src, Y, last[0])); print(cc, 'prova: tolto il riassunto del %02d.%d' % (last[0], Y), flush=True)
+    om = online_month(cc, Y)
+    if om >= t[1] and not force and not drop:
+        print(cc, 'niente di nuovo: la pagina online arriva già al %02d.%d' % (t[1], t[0])); return
     was = have(cc, src, *t)
-    if was and not force:
-        print(cc, 'niente di nuovo: il %02d.%d è già riassunto' % (t[1], t[0])); return
-    if cc == 'no' and not os.environ.get('BQ_KEY'):
-        print('no: manca la chiave BigQuery (BQ_KEY): saltata'); return
     country(cc, src, *t)
     now = have(cc, src, *t)
     if not now: print(cc, 'la fonte non ha ancora il %02d.%d: i numeri restano quelli di prima' % (t[1], t[0]), flush=True)
+    if now and not was and not dry and os.environ.get('GITHUB_OUTPUT'):
+        open(os.environ['GITHUB_OUTPUT'], 'a').write('changed=1\n')   # prima del caricamento: se un controllo lo ferma il riassunto resta
     run('punct_push.py', cc, str(Y), *(['--dry'] if dry else []))
-    if now and not was and os.environ.get('GITHUB_OUTPUT'):
-        open(os.environ['GITHUB_OUTPUT'], 'a').write('changed=1\n')
 
 
 if __name__ == '__main__':
