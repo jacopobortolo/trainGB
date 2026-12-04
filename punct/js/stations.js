@@ -1,0 +1,1615 @@
+/* Elenco stazioni ferroviarie svizzere (codice UIC senza prefisso 85 | nome | lat | lon).
+ * Fonte: Bundesamt für Verkehr BAV / swisstopo, Haltestellen des öffentlichen Verkehrs (geo.admin.ch, ch.bav.haltestellen-oev). */
+(function () {
+  const TB = (window.TB = window.TB || {});
+  const RAW = `00010|Basel SBB|47.5474|7.5896
+00016|Basel St. Johann|47.5703|7.5725
+00021|Pratteln|47.5227|7.6908
+00022|Frenkendorf-Füllinsdorf|47.5015|7.7191
+00023|Liestal|47.4845|7.7314
+00025|Itingen|47.4673|7.7872
+00026|Sissach|47.4628|7.8120
+00027|Gelterkinden|47.4659|7.8477
+00028|Tecknau|47.4458|7.8876
+00031|Diepflingen|47.4496|7.8377
+00032|Sommerau|47.4390|7.8515
+00033|Rümlingen|47.4254|7.8505
+00034|Buckten|47.4090|7.8478
+00035|Läufelfingen|47.3921|7.8562
+00037|Trimbach|47.3661|7.9043
+00038|Basel St. Jakob|47.5426|7.6195
+00090|Basel Bad Bf|47.5673|7.6069
+00100|Tavannes|47.2198|7.2016
+00101|Reconvilier|47.2352|7.2274
+00102|Malleray-Bévilard|47.2387|7.2759
+00103|Sorvilier|47.2394|7.3058
+00104|Court|47.2406|7.3421
+00105|Moutier|47.2807|7.3810
+00109|Delémont|47.3620|7.3501
+00113|Laufen|47.4193|7.5026
+00114|Zwingen|47.4338|7.5305
+00115|Grellingen|47.4413|7.5920
+00116|Duggingen|47.4534|7.6035
+00117|Aesch BL|47.4677|7.6031
+00118|Dornach-Arlesheim|47.4886|7.6111
+00119|Münchenstein|47.5134|7.6176
+00120|Courtételle|47.3428|7.3179
+00121|Courfaivre|47.3351|7.2912
+00122|Bassecourt|47.3367|7.2468
+00123|Glovelier|47.3352|7.2093
+00124|St-Ursanne|47.3677|7.1660
+00125|Courgenay|47.4052|7.1242
+00126|Porrentruy|47.4209|7.0801
+00127|Courtemaîche|47.4559|7.0554
+00128|Boncourt|47.4926|7.0166
+00135|Pontenet|47.2389|7.2542
+00136|Basel Dreispitz|47.5374|7.6096
+00141|Courchavon|47.4398|7.0576
+00144|Buix|47.4793|7.0300
+00159|Grenchen Nord|47.1917|7.3896
+00162|Tramelan-Dessous|47.2225|7.1127
+00164|Tramelan-Chalet|47.2235|7.0923
+00165|Le Pied-d'Or|47.2221|7.0562
+00167|Les Breuleux-Eglise|47.2130|7.0024
+00169|Muriaux|47.2442|6.9852
+00170|Tramelan|47.2228|7.1043
+00171|Les Reussilles|47.2243|7.0831
+00172|La Chaux-des-Breuleux|47.2205|7.0254
+00173|Les Breuleux|47.2107|7.0055
+00174|Le Noirmont|47.2233|6.9565
+00175|Le Creux-des-Biches|47.2035|6.9407
+00176|Le Boéchet|47.1942|6.9221
+00177|Les Bois|47.1769|6.9062
+00178|La Ferrière|47.1427|6.8941
+00179|La Cibourg|47.1221|6.8837
+00180|La Large-Journée|47.1613|6.8966
+00181|La Chaux-d'Abel|47.1528|6.8988
+00184|La Chaux-de-Fonds-Est|47.1034|6.8370
+00186|Alle|47.4242|7.1283
+00187|Vendlincourt|47.4522|7.1570
+00188|Bonfol|47.4744|7.1549
+00190|Les Emibois|47.2319|6.9849
+00191|Saignelégier|47.2547|6.9942
+00192|Le Bémont JU|47.2632|7.0141
+00194|Pré-Petitjean|47.2771|7.0584
+00195|La Combe|47.2843|7.0995
+00196|Bollement|47.2969|7.1239
+00199|Combe-Tabeillon|47.3136|7.1579
+00200|Pieterlen|47.1714|7.3402
+00201|Lengnau BE|47.1794|7.3666
+00202|Grenchen Süd|47.1888|7.3982
+00203|Bettlach|47.1950|7.4284
+00204|Selzach|47.2006|7.4566
+00206|Solothurn West|47.2067|7.5319
+00207|Solothurn|47.2042|7.5427
+00208|Luterbach-Attisholz|47.2172|7.5835
+00209|Deitingen|47.2182|7.6189
+00210|Wangen an der Aare|47.2320|7.6562
+00211|Niederbipp|47.2704|7.6948
+00212|Oensingen|47.2850|7.7099
+00213|Oberbuchsiten|47.3052|7.7717
+00214|Egerkingen|47.3149|7.7990
+00215|Hägendorf|47.3303|7.8438
+00216|Wangen bei Olten|47.3414|7.8684
+00217|Olten Hammer|47.3486|7.8977
+00220|Dotzigen|47.1187|7.3378
+00221|Büren an der Aare|47.1382|7.3712
+00260|Crémines-Zoo|47.2724|7.4568
+00261|Langendorf|47.2179|7.5136
+00262|Lommiswil|47.2186|7.4695
+00263|Im Holz|47.2309|7.4748
+00264|Oberdorf SO|47.2359|7.4937
+00265|Gänsbrunnen|47.2656|7.4649
+00266|Corcelles BE|47.2857|7.4505
+00267|Crémines|47.2856|7.4355
+00268|Grandval|47.2836|7.4219
+00272|Solothurn Sternen|47.2123|7.5454
+00273|St. Katharinen|47.2161|7.5498
+00274|Feldbrunnen|47.2207|7.5559
+00275|Bei den Weihern|47.2284|7.5666
+00280|Solothurn Baseltor|47.2100|7.5419
+00283|Riedholz|47.2310|7.5727
+00285|Flumenthal|47.2392|7.5967
+00286|Attiswil|47.2464|7.6139
+00287|Wiedlisbach|47.2529|7.6461
+00288|Oberbipp|47.2597|7.6610
+00289|Buchli|47.2636|7.6784
+00292|Klus|47.3043|7.6938
+00293|Thalbrücke|47.3084|7.6883
+00294|Balsthal|47.3132|7.6947
+00300|Kaiseraugst|47.5385|7.7241
+00301|Rheinfelden|47.5512|7.7922
+00302|Möhlin|47.5619|7.8339
+00303|Mumpf|47.5476|7.9096
+00304|Eiken|47.5330|7.9898
+00305|Frick|47.5073|8.0131
+00309|Brugg AG|47.4809|8.2088
+00313|Rheinfelden Augarten|47.5459|7.7680
+00320|Stein-Säckingen|47.5416|7.9488
+00322|Laufenburg|47.5598|8.0613
+00329|Koblenz|47.6003|8.2270
+01000|Zimeysa|46.2212|6.0660
+01001|La Plaine|46.1787|6.0000
+01002|Russin|46.1884|6.0180
+01003|Satigny|46.2142|6.0377
+01006|Meyrin|46.2223|6.0769
+01007|Vernier|46.2207|6.0939
+01008|Genève|46.2102|6.1425
+01011|Les Tuileries|46.2499|6.1473
+01012|Creux-de-Genthod|46.2638|6.1613
+01013|Pont-Céard|46.2868|6.1628
+01014|Mies|46.2985|6.1677
+01015|Tannay|46.3076|6.1811
+01020|Chambésy|46.2409|6.1473
+01021|Genthod-Bellevue|46.2567|6.1540
+01022|Versoix|46.2797|6.1657
+01023|Coppet|46.3174|6.1878
+01026|Genève-Aéroport|46.2325|6.1120
+01030|Nyon|46.3844|6.2360
+01031|Gland|46.4200|6.2691
+01033|Rolle|46.4627|6.3364
+01035|Allaman|46.4758|6.3997
+01036|St-Prex|46.4823|6.4559
+01037|Morges|46.5111|6.4940
+01042|Etoy|46.4752|6.4271
+01045|Denges-Echandens|46.5291|6.5405
+01047|Morges-St-Jean|46.5182|6.5080
+01048|Lonay-Préverenges|46.5231|6.5195
+01053|La Vuarpillière|46.3991|6.2170
+01054|La Gottaz|46.5066|6.4845
+01055|Les Pralies|46.4512|6.1269
+01056|Genolier Sus-Châtel|46.4385|6.2059
+01057|La Chèvrerie-Monterêt|46.4485|6.1835
+01058|Genolier Campus|46.4464|6.2168
+01059|Les Plantaz|46.3909|6.2293
+01060|La Cure|46.4651|6.0736
+01061|La Givrine|46.4546|6.1114
+01062|St-Cergue|46.4486|6.1604
+01063|Arzier|46.4586|6.2116
+01064|Bassins|46.4606|6.2223
+01065|Le Muids|46.4543|6.2154
+01066|Genolier|46.4363|6.2146
+01067|Givrins|46.4289|6.2052
+01068|Trélex|46.4137|6.2064
+01080|Le Marais|46.5275|6.4626
+01081|Chigny|46.5160|6.4722
+01082|Chardonney-Château|46.5347|6.4326
+01083|Reverolle|46.5404|6.4310
+01084|Le Manège|46.5591|6.4322
+01085|Ballens-Froideville|46.5497|6.3902
+01087|Mauraz|46.5849|6.4297
+01088|Tuilerie|46.5928|6.4142
+01089|Villars-Bozon|46.6105|6.4024
+01090|Prélionne|46.5095|6.4803
+01091|Vufflens-le-Château|46.5248|6.4732
+01092|Bussy-Chardonney|46.5268|6.4465
+01093|Yens|46.5200|6.4273
+01094|Apples|46.5509|6.4236
+01095|Ballens|46.5523|6.3745
+01096|Bière|46.5374|6.3369
+01097|Pampigny-Sévery|46.5770|6.4322
+01099|L'Isle|46.6173|6.4112
+01100|Le Pont|46.6687|6.3247
+01103|Vallorbe|46.7124|6.3706
+01104|Le Day|46.7200|6.3990
+01105|Bretonnières|46.7151|6.4747
+01106|Croy-Romainmôtier|46.6967|6.4781
+01107|Arnex|46.6981|6.5189
+01108|La Sarraz|46.6588|6.5174
+01110|Ependes VD|46.7464|6.6077
+01111|Essert-Pittet|46.7277|6.5807
+01112|Chavornay|46.7101|6.5682
+01113|Bavois|46.6877|6.5593
+01114|Eclépens|46.6572|6.5524
+01115|Cossonay-Penthalaz|46.6060|6.5237
+01116|Vufflens-la-Ville|46.5762|6.5308
+01117|Bussigny|46.5476|6.5518
+01118|Renens VD|46.5370|6.5789
+01120|Lausanne|46.5168|6.6291
+01121|Pully|46.5109|6.6595
+01122|Lutry|46.5038|6.6906
+01123|Villette VD|46.4954|6.7074
+01124|Cully|46.4886|6.7271
+01125|Epesses|46.4893|6.7452
+01126|Rivaz|46.4742|6.7846
+01127|St-Saphorin|46.4726|6.7970
+01151|Les Charbonnières|46.6643|6.3171
+01152|Le Séchey|46.6585|6.3060
+01153|Le Lieu|46.6469|6.2834
+01154|Les Esserts-de-Rive|46.6320|6.2604
+01155|Le Rocheray|46.6245|6.2503
+01156|Le Solliat-La Golisse|46.6144|6.2390
+01157|Le Sentier-L'Orient|46.6058|6.2314
+01159|Le Brassus|46.5855|6.2139
+01160|Lausanne-Chauderon|46.5232|6.6261
+01162|Union-Prilly|46.5347|6.6098
+01163|Prilly-Chasseur|46.5397|6.6074
+01164|Cery-Fleur-de-Lys|46.5446|6.6050
+01165|Jouxtens-Mézery|46.5483|6.6017
+01166|Romanel-sur-Lausanne|46.5625|6.6032
+01168|Vernand-Camarès|46.5709|6.6048
+01169|Cheseaux|46.5844|6.6060
+01170|Bel-Air LEB|46.5787|6.6055
+01171|Etagnières|46.6027|6.6146
+01173|Echallens|46.6395|6.6325
+01174|Sur Roche|46.6405|6.6389
+01175|Sugnens|46.6549|6.6658
+01176|Fey|46.6743|6.6851
+01177|Bercher|46.6929|6.7036
+01178|Grésaley|46.6433|6.6422
+01179|Pont-de-Drapel|46.3199|6.9865
+01181|Lausanne-Flon|46.5208|6.6303
+01191|Orbe|46.7244|6.5301
+01194|Les Granges (Orbe)|46.7210|6.5415
+01198|Château-d'Oex La Palaz|46.4759|7.1438
+01199|La Roulaz|46.3313|7.0015
+01200|Vevey|46.4630|6.8434
+01201|La Tour-de-Peilz|46.4555|6.8595
+01202|Burier|46.4479|6.8771
+01203|Clarens|46.4427|6.8958
+01229|Monthey-En Place|46.2593|6.9460
+01230|Glion-Alpes|46.4338|6.9258
+01262|Hauteville|46.4663|6.8613
+01263|Château-d'Hauteville|46.4685|6.8653
+01264|St-Légier-Village|46.4710|6.8764
+01265|La Chiésaz|46.4696|6.8821
+01266|Château-de-Blonay|46.4684|6.8917
+01280|St-Légier-Gare|46.4705|6.8720
+01281|Blonay|46.4657|6.8959
+01282|Prélaz-sur-Blonay|46.4678|6.8979
+01283|Tusinge|46.4739|6.8961
+01284|Les Chevalleyres|46.4755|6.8982
+01285|Fayaux|46.4701|6.9077
+01286|Ondallaz-L'Alliaz|46.4732|6.9139
+01287|Lally|46.4794|6.9141
+01288|Les Pléiades|46.4833|6.9098
+01300|Montreux|46.4359|6.9104
+01301|Territet|46.4264|6.9227
+01302|Veytaux-Chillon|46.4176|6.9279
+01303|Villeneuve VD|46.3984|6.9270
+01304|Roche VD|46.3587|6.9270
+01306|Chamby-Musée|46.4538|6.9124
+01308|Glion-Collège|46.4348|6.9287
+01357|Haut-de-Caux|46.4344|6.9479
+01360|Montreux-Les Planches|46.4331|6.9176
+01361|Toveyre|46.4279|6.9285
+01362|Valmont|46.4285|6.9293
+01363|Le Tremblex|46.4359|6.9326
+01364|Les Echets|46.4322|6.9449
+01365|Crêt-d'y-Bau|46.4351|6.9554
+01366|Paccot|46.4378|6.9627
+01367|Jaman|46.4413|6.9768
+01368|La Perche|46.4364|6.9751
+01369|Rochers-de-Naye|46.4317|6.9790
+01370|Glion|46.4318|6.9242
+01371|Caux|46.4311|6.9385
+01374|Fontanivent|46.4527|6.9023
+01375|Chernex|46.4459|6.9101
+01376|Chamby|46.4493|6.9135
+01377|Les Avants|46.4536|6.9435
+01378|Allières|46.4698|7.0079
+01379|Les Sciernes|46.4916|7.0345
+01380|Montreux-Collège|46.4361|6.9127
+01381|Vuarennes|46.4391|6.9110
+01382|Châtelard VD|46.4468|6.9011
+01383|Planchamp|46.4512|6.9010
+01384|Sonzier|46.4393|6.9215
+01385|Sendy-Sollard|46.4471|6.9301
+01386|Jor|46.4547|6.9651
+01387|Les Cases|46.4559|6.9977
+01388|Les Combes|46.4775|7.1718
+01390|Belmont-sur-Montreux|46.4420|6.9061
+01391|La Tine|46.4671|7.0465
+01392|Rossinière|46.4649|7.0828
+01393|La Chaudanne-Les Moulins|46.4661|7.0967
+01394|Château-d'Oex|46.4748|7.1321
+01395|Les Granges-Gérignoz|46.4742|7.1549
+01396|Flendruz|46.4824|7.1866
+01397|Rougemont|46.4885|7.2088
+01398|Saanen|46.4886|7.2603
+01399|Gstaad|46.4749|7.2842
+01400|Aigle|46.3169|6.9637
+01402|Bex|46.2515|7.0007
+01403|St-Maurice|46.2164|7.0020
+01404|Evionnaz|46.1693|7.0255
+01405|Vernayaz|46.1385|7.0384
+01420|Massongex|46.2412|6.9857
+01421|Monthey|46.2557|6.9552
+01422|Collombey|46.2712|6.9488
+01423|Vionnaz|46.3150|6.9162
+01424|Vouvry|46.3365|6.8985
+01425|Les Evouettes|46.3629|6.8795
+01426|Bouveret|46.3858|6.8532
+01428|St-Gingolph (Suisse)|46.3922|6.8059
+01446|Villars-sur-Ollon Golf|46.3091|7.0755
+01447|Roches Grises|46.2938|7.0611
+01448|Champéry|46.1750|6.8715
+01452|St-Triphon-Gare|46.2783|6.9736
+01453|La Cour|46.1942|6.8867
+01454|Fayot|46.2121|6.8995
+01457|Monthey-Hôpital|46.2519|6.9408
+01458|Villy|46.2869|6.9943
+01459|St-Triphon-Village|46.3020|6.9759
+01460|Croix-du-Nant|46.2397|6.9274
+01461|Ollon VD|46.2967|6.9932
+01462|Collombey-Village|46.2694|6.9460
+01463|Monthey-Ville|46.2540|6.9476
+01464|Troistorrents|46.2283|6.9158
+01465|Val-d'Illiez|46.2036|6.8932
+01466|Champéry-Village|46.1815|6.8748
+01468|Aigle-Château|46.3169|6.9789
+01469|Les Fontanelles|46.3431|7.0454
+01470|Verschiez|46.3082|6.9837
+01471|Plambuit|46.3273|7.0240
+01472|Exergillod|46.3371|7.0385
+01473|Les Planches (Aigle)|46.3553|7.0553
+01474|Le Sépey|46.3612|7.0528
+01475|Les Echenards|46.3554|7.0851
+01476|Les Aviolats|46.3530|7.1132
+01477|Vers-l'Eglise|46.3536|7.1341
+01479|Les Diablerets|46.3512|7.1550
+01480|Rennaz (Leysin)|46.3274|7.0009
+01481|Leysin-Village|46.3393|7.0060
+01482|Leysin-Feydey|46.3444|7.0084
+01483|Leysin-Grand-Hôtel|46.3456|7.0064
+01484|Aigle-Dépôt|46.3183|6.9754
+01485|Fontanney|46.3183|6.9823
+01487|Bex-Place-du-Marché|46.2509|7.0144
+01488|Bévieux|46.2590|7.0309
+01490|Fontannaz-Seulaz|46.2676|7.0559
+01491|Les Posses|46.2712|7.0509
+01492|Gryon|46.2736|7.0597
+01493|Gryon Barboleuse|46.2828|7.0705
+01494|Arveyes|46.2912|7.0627
+01495|Villars-sur-Ollon|46.2963|7.0562
+01497|Col-de-Soud|46.3049|7.0695
+01498|Bouquetins|46.3164|7.0723
+01499|Col-de-Bretaye|46.3219|7.0736
+01500|Martigny|46.1058|7.0791
+01501|Charrat-Fully|46.1268|7.1265
+01502|Saxon|46.1494|7.1734
+01503|Riddes|46.1725|7.2179
+01504|Chamoson-St-Pierre-de-Clages|46.1888|7.2411
+01505|Ardon|46.2086|7.2709
+01506|Sion|46.2276|7.3592
+01507|St-Léonard|46.2515|7.4196
+01509|Sierre/Siders|46.2921|7.5328
+01510|Châteauneuf-Conthey|46.2161|7.3051
+01552|Les Montuires|46.0669|6.9463
+01554|Aigle-Place-du-Marché|46.3172|6.9703
+01561|Vernayaz MC|46.1304|7.0446
+01562|Salvan|46.1216|7.0210
+01563|Les Marécottes|46.1123|7.0117
+01564|Le Trétien|46.1023|6.9977
+01565|Finhaut|46.0824|6.9761
+01566|Le Châtelard VS|46.0619|6.9584
+01568|Le Châtelard-Frontière|46.0533|6.9499
+01572|Martigny-Bourg|46.0930|7.0697
+01573|Martigny-Croix|46.0867|7.0585
+01575|Bovernier|46.0787|7.0822
+01576|Sembrancher|46.0769|7.1458
+01577|La Douay|46.0525|7.1487
+01578|Orsières|46.0280|7.1436
+01579|Le Châble VS|46.0793|7.2149
+01580|Etiez|46.0829|7.1606
+01600|Salgesch|46.3092|7.5782
+01601|Leuk|46.3116|7.6449
+01602|Turtmann|46.3093|7.6996
+01603|Gampel-Steg|46.3065|7.7476
+01604|Raron|46.3063|7.8015
+01605|Visp|46.2940|7.8815
+01609|Brig|46.3194|7.9881
+01632|Avry-Matran|46.7860|7.0804
+01634|Muttbach-Belvédère|46.5672|8.4043
+01635|Gletsch|46.5613|8.3615
+01636|Eyholz|46.2968|7.9163
+01661|Oberwald|46.5309|8.3429
+01662|Obergesteln|46.5133|8.3261
+01663|Ulrichen|46.5050|8.3088
+01664|Geschinen|46.4917|8.2821
+01665|Münster VS|46.4854|8.2665
+01666|Reckingen VS|46.4682|8.2439
+01667|Gluringen|46.4628|8.2339
+01668|Biel (Goms)|46.4551|8.2194
+01669|Blitzingen|46.4447|8.2050
+01670|Niederwald|46.4353|8.1902
+01671|Fürgangen-Bellwald Talstation|46.4119|8.1523
+01672|Fiesch|46.4063|8.1342
+01673|Lax|46.3870|8.1171
+01674|Grengiols|46.3752|8.0917
+01675|Bettmeralp Talstation|46.3712|8.0765
+01676|Mörel|46.3562|8.0471
+01677|Bitsch|46.3361|8.0172
+01679|Findelbach|46.0097|7.7489
+01683|Stalden-Saas|46.2320|7.8708
+01684|Kalpetran|46.2141|7.8370
+01685|St. Niklaus VS|46.1773|7.8021
+01686|Herbriggen|46.1321|7.7916
+01687|Randa|46.0999|7.7815
+01688|Täsch|46.0675|7.7745
+01689|Zermatt|46.0240|7.7478
+01690|Zermatt GGB|46.0239|7.7487
+01691|Riffelalp|46.0049|7.7543
+01692|Riffelberg|45.9930|7.7551
+01693|Rotenboden|45.9845|7.7654
+01694|Gornergrat|45.9833|7.7822
+01725|Versmont|46.3414|7.0070
+01726|Corbier|46.2724|6.9522
+01727|La Clairière|46.2883|7.0680
+01729|Fiesch Feriendorf|46.3973|8.1308
+02000|Aarburg-Oftringen|47.3203|7.9082
+02001|Zofingen|47.2881|7.9431
+02002|Brittnau-Wikon|47.2627|7.9570
+02003|Reiden|47.2415|7.9688
+02004|Dagmersellen|47.2176|7.9790
+02005|Nebikon|47.1924|7.9775
+02006|Wauwil|47.1839|8.0190
+02007|Sursee|47.1708|8.0979
+02008|Nottwil|47.1388|8.1386
+02009|Sempach-Neuenkirch|47.1161|8.1960
+02010|St. Erhard-Knutwil|47.1801|8.0746
+02011|Oberkirch LU|47.1552|8.1142
+02012|Emmenbrücke Kapf|47.0909|8.2732
+02017|Waldibrücke|47.1079|8.3197
+02019|Ermensee|47.2297|8.2423
+02020|Rothenburg Station|47.0892|8.2476
+02021|Emmenbrücke|47.0706|8.2826
+02022|Eschenbach LU|47.1324|8.3228
+02023|Ballwil|47.1538|8.3169
+02024|Hochdorf|47.1670|8.2887
+02025|Baldegg|47.1857|8.2802
+02026|Gelfingen|47.2136|8.2648
+02027|Hitzkirch|47.2227|8.2520
+02028|Emmenbrücke Gersag|47.0783|8.2768
+02029|Mosen|47.2443|8.2242
+02030|Seon|47.3461|8.1588
+02031|Hallwil|47.3286|8.1760
+02032|Boniswil|47.3150|8.1846
+02033|Birrwil|47.2879|8.1990
+02034|Beinwil am See|47.2672|8.2022
+02042|Hochdorf Schönau|47.1646|8.2987
+02043|Seon Nord|47.3532|8.1602
+02100|Safenwil|47.3218|7.9835
+02101|Kölliken|47.3373|8.0265
+02102|Oberentfelden|47.3565|8.0484
+02103|Suhr|47.3716|8.0823
+02104|Hunzenschwil|47.3883|8.1257
+02105|Othmarsingen|47.4074|8.2148
+02106|Mägenwil|47.4145|8.2352
+02110|Dulliken|47.3543|7.9465
+02111|Däniken SO|47.3564|7.9788
+02112|Schönenwerd SO|47.3714|8.0002
+02113|Aarau|47.3914|8.0513
+02114|Rupperswil|47.4033|8.1270
+02115|Wildegg|47.4153|8.1630
+02116|Schinznach Bad|47.4518|8.1670
+02119|Lenzburg|47.3912|8.1704
+02120|Küngoldingen|47.3021|7.9418
+02121|Walterswil-Striegel|47.3199|7.9632
+02122|Kölliken Oberdorf|47.3247|8.0191
+02123|Buchs AG|47.3897|8.0696
+02128|Holderbank AG|47.4286|8.1666
+02160|Gränichen|47.3617|8.0988
+02161|Teufenthal AG|47.3294|8.1145
+02162|Unterkulm|47.3101|8.1151
+02163|Oberkulm|47.3015|8.1219
+02164|Gontenschwil|47.2804|8.1445
+02165|Zetzwil|47.2822|8.1532
+02166|Leimbach AG|47.2727|8.1679
+02167|Reinach AG Nord|47.2571|8.1816
+02168|Reinach AG|47.2501|8.1845
+02169|Menziken|47.2409|8.1893
+02174|Bleien Liebegg|47.3435|8.1135
+02176|Reinach AG Mitte|47.2545|8.1834
+02177|Schöftland Nordweg|47.3111|8.0512
+02178|Obermuhen|47.3294|8.0545
+02179|Mittelmuhen|47.3345|8.0543
+02180|Muhen Nord|47.3435|8.0527
+02181|Oberentfelden Uerkenbrücke|47.3611|8.0457
+02182|Unterentfelden Oberdorf|47.3647|8.0420
+02184|Gränichen Oberdorf|47.3565|8.1065
+02185|Bremgarten Isenlauf|47.3461|8.3415
+02186|Dietikon Stoffelbach|47.3933|8.3990
+02187|Rudolfstetten Hofacker|47.3647|8.3770
+02188|Zufikon Hammergut|47.3560|8.3546
+02189|Gränichen Töndler|47.3640|8.0920
+02191|Binzenhof|47.3832|8.0506
+02192|Distelberg|47.3760|8.0494
+02194|Oberentfelden Engelplatz|47.3562|8.0466
+02195|Muhen|47.3388|8.0533
+02196|Unterentfelden Post|47.3687|8.0445
+02197|Hirschthal|47.3199|8.0528
+02199|Schöftland|47.3059|8.0500
+02200|Ebikon|47.0843|8.3424
+02201|Gisikon-Root|47.1213|8.3948
+02202|Rotkreuz|47.142|8.431
+02203|Cham|47.178|8.457
+02204|Zug|47.174|8.515
+02205|Walchwil|47.099|8.517
+02206|Baar|47.195|8.523
+02209|Oberrieden Dorf|47.277|8.578
+02211|Hendschiken|47.389|8.207
+02212|Dottikon-Dintikon|47.374|8.235
+02213|Wohlen AG|47.349|8.270
+02214|Boswil-Bünzen|47.305|8.315
+02215|Muri AG|47.277|8.340
+02216|Benzenschwil|47.247|8.366
+02217|Mühlau|47.225|8.389
+02218|Sins|47.188|8.398
+02219|Oberrüti|47.166|8.405
+02220|Urdorf|47.391|8.435
+02221|Birmensdorf ZH|47.357|8.438
+02222|Bonstetten-Wettswil|47.326|8.468
+02223|Hedingen|47.299|8.446
+02224|Affoltern am Albis|47.276|8.447
+02225|Mettmenstetten|47.244|8.457
+02226|Knonau|47.220|8.467
+02227|Steinhausen|47.195|8.478
+02229|Urdorf Weihermatt|47.381|8.430
+02230|Zug Chollermüli|47.180|8.487
+02231|Zug Oberwil|47.148|8.510
+02237|Lupfig|47.445|8.215
+02247|Birr|47.436|8.218
+02248|Bremgarten Obertor|47.351|8.344
+02268|Zufikon Belvédère|47.358|8.359
+02269|Erdmannlistein|47.349|8.313
+02270|Bergfrieden|47.398|8.399
+02271|Wohlen Oberdorf|47.347|8.287
+02272|Bremgarten West|47.346|8.337
+02273|Bremgarten|47.352|8.347
+02274|Zufikon|47.353|8.355
+02275|Widen Heinrüti|47.362|8.355
+02276|Berikon-Widen|47.362|8.366
+02277|Rudolfstetten|47.370|8.382
+02278|Reppischhof|47.384|8.396
+02300|Zug Postplatz|47.168|8.517
+02306|Hünenberg Chämleten|47.169|8.450
+02476|Vevey Vignerons|46.469|6.853
+03000|Zürich HB|47.378|8.540
+03001|Zürich Altstetten|47.392|8.489
+03003|Zürich Stadelhofen|47.367|8.549
+03004|Zürich Tiefenbrunnen|47.350|8.561
+03006|Zürich Oerlikon|47.411|8.544
+03007|Zürich Seebach|47.419|8.545
+03008|Zürich Affoltern|47.421|8.509
+03009|Zürich Wollishofen|47.347|8.534
+03010|Zürich Enge|47.364|8.531
+03011|Zürich Wiedikon|47.371|8.524
+03015|Zürich Wipkingen|47.393|8.529
+03016|Zürich Flughafen|47.450|8.562
+03020|Zürich Hardbrücke|47.385|8.517
+03051|Zürich Binz|47.363|8.518
+03052|Zürich Friesenberg|47.365|8.508
+03053|Zürich Schweighof|47.365|8.504
+03054|Zürich Triemli|47.365|8.495
+03055|Uitikon Waldegg|47.366|8.466
+03056|Ringlikon|47.360|8.477
+03057|Uetliberg|47.352|8.488
+03060|Esslingen|47.288|8.710
+03061|Langwies ZH|47.296|8.694
+03062|Egg|47.302|8.690
+03063|Hinteregg|47.306|8.684
+03064|Scheuren|47.323|8.659
+03065|Forch|47.325|8.648
+03066|Zumikon|47.332|8.624
+03067|Zollikerberg|47.346|8.603
+03068|Maiacher|47.328|8.631
+03069|Zürich Rehalp|47.351|8.583
+03070|Emmat|47.292|8.702
+03072|Neuhaus bei Hinteregg|47.313|8.674
+03074|Neue Forch|47.326|8.638
+03075|Waltikon|47.337|8.617
+03077|Spital Zollikerberg|47.347|8.597
+03078|Waldburg|47.346|8.593
+03086|Zürich Brunau|47.352|8.526
+03087|Zürich Saalsporthalle|47.358|8.522
+03088|Zürich HB SZU|47.377|8.539
+03089|Wildpark-Höfli|47.297|8.536
+03090|Zürich Selnau|47.372|8.532
+03091|Zürich Giesshübel|47.363|8.522
+03093|Zürich Manegg|47.338|8.520
+03094|Zürich Leimbach|47.333|8.519
+03095|Sood-Oberleimbach|47.320|8.521
+03096|Adliswil|47.312|8.524
+03097|Langnau-Gattikon|47.287|8.544
+03098|Sihlwald|47.268|8.557
+03099|Sihlau|47.303|8.525
+03100|Zollikon|47.337|8.570
+03101|Küsnacht ZH|47.319|8.581
+03102|Erlenbach ZH|47.306|8.591
+03103|Herrliberg-Feldmeilen|47.282|8.613
+03105|Uetikon|47.259|8.679
+03106|Männedorf|47.253|8.692
+03107|Stäfa|47.240|8.722
+03108|Uerikon|47.236|8.753
+03109|Feldbach|47.239|8.784
+03110|Rapperswil SG|47.225|8.817
+03111|Winkel am Zürichsee|47.297|8.599
+03112|Kempraten|47.238|8.814
+03113|Blumenau|47.224|8.842
+03115|Schmerikon|47.225|8.943
+03116|Uznach|47.224|8.981
+03117|Kaltbrunn|47.218|9.022
+03118|Benken SG|47.205|9.009
+03119|Schänis|47.158|9.044
+03120|Jona|47.231|8.835
+03121|Rüti ZH|47.261|8.854
+03122|Bubikon|47.271|8.823
+03123|Wetzikon ZH|47.318|8.792
+03124|Aathal|47.336|8.766
+03126|Nänikon-Greifensee|47.369|8.686
+03127|Schwerzenbach ZH|47.384|8.659
+03128|Dübendorf|47.400|8.623
+03130|Hinwil|47.300|8.840
+03131|Ettenhausen-Emmetschloo|47.325|8.834
+03132|Bäretswil|47.337|8.852
+03133|Neuthal|47.358|8.864
+03134|Bauma|47.369|8.878
+03135|Steg|47.354|8.932
+03136|Fischenthal|47.333|8.923
+03137|Gibswil|47.314|8.915
+03138|Wald ZH|47.273|8.914
+03139|Tann-Dürnten|47.268|8.853
+03141|Küsnacht Goldbach|47.327|8.576
+03147|Stettbach|47.397|8.596
+03200|Kilchberg ZH|47.324|8.548
+03201|Rüschlikon|47.307|8.555
+03202|Thalwil|47.296|8.565
+03203|Oberrieden|47.280|8.579
+03204|Horgen|47.261|8.597
+03205|Au ZH|47.247|8.644
+03206|Wädenswil|47.229|8.675
+03207|Richterswil|47.208|8.707
+03208|Bäch SZ|47.201|8.727
+03209|Pfäffikon SZ|47.203|8.778
+03210|Freienbach SBB|47.207|8.756
+03211|Altendorf|47.194|8.823
+03220|Lachen SZ|47.190|8.853
+03221|Siebnen-Wangen|47.183|8.901
+03222|Schübelbach-Buttikon|47.176|8.939
+03223|Reichenburg|47.173|8.982
+03224|Bilten|47.152|9.030
+03225|Ziegelbrücke|47.136|9.060
+03226|Nieder- und Oberurnen|47.122|9.062
+03227|Näfels-Mollis|47.099|9.070
+03228|Netstal|47.065|9.059
+03230|Glarus|47.040|9.072
+03231|Ennenda|47.033|9.077
+03232|Mitlödi|47.010|9.081
+03233|Schwanden GL|46.997|9.078
+03234|Nidfurn-Haslen|46.986|9.059
+03235|Leuggelbach|46.976|9.047
+03236|Luchsingen-Hätzingen|46.965|9.039
+03237|Diesbach-Betschwanden|46.946|9.024
+03238|Rüti GL|46.934|9.013
+03240|Linthal Braunwaldbahn|46.928|9.003
+03280|Steinerberg|47.052|8.585
+03282|Rothenthurm|47.106|8.675
+03283|Einsiedeln|47.129|8.745
+03284|Biberbrugg|47.156|8.723
+03285|Schindellegi-Feusisberg|47.176|8.709
+03286|Samstagern|47.192|8.686
+03287|Burghalden|47.209|8.693
+03288|Wollerau|47.195|8.725
+03289|Freienbach SOB|47.204|8.759
+03290|Biberegg|47.094|8.669
+03292|Altmatt|47.132|8.696
+03293|Grüenfeld|47.198|8.687
+03294|Riedmatt SZ|47.197|8.712
+03295|Wilen bei Wollerau|47.198|8.734
+03299|Hurden|47.214|8.801
+03300|Kempten|47.332|8.805
+03301|Pfäffikon ZH|47.367|8.785
+03302|Fehraltorf|47.385|8.750
+03303|Illnau|47.409|8.723
+03304|Kemptthal|47.453|8.706
+03305|Effretikon|47.426|8.687
+03306|Dietlikon|47.420|8.619
+03307|Bassersdorf|47.439|8.626
+03308|Kloten|47.449|8.584
+03309|Kloten Balsberg|47.442|8.571
+03310|Glattbrugg|47.431|8.559
+03311|Rümlang|47.454|8.533
+03312|Oberglatt ZH|47.470|8.511
+03313|Niederglatt ZH|47.487|8.503
+03314|Niederhasli|47.478|8.489
+03315|Dielsdorf|47.482|8.459
+03316|Steinmaur|47.490|8.447
+03317|Schöfflisdorf-Oberweningen|47.498|8.412
+03318|Niederweningen Dorf|47.506|8.381
+03319|Niederweningen|47.511|8.370
+03340|Opfikon|47.430|8.562
+03400|Bülach|47.524|8.536
+03401|Glattfelden|47.549|8.524
+03402|Eglisau|47.572|8.517
+03403|Hüntwangen-Wil|47.581|8.513
+03404|Rafz|47.604|8.543
+03405|Zweidlen|47.571|8.468
+03408|Rekingen AG|47.570|8.327
+03409|Bad Zurzach|47.588|8.296
+03410|Rietheim|47.601|8.277
+03411|Koblenz Dorf|47.609|8.240
+03413|Kaiserstuhl AG|47.566|8.419
+03414|Mellikon|47.569|8.352
+03415|Rümikon AG|47.565|8.374
+03420|Lottstetten|47.626|8.567
+03421|Jestetten|47.654|8.573
+03423|Neuhausen|47.683|8.625
+03424|Schaffhausen|47.698|8.633
+03425|Feuerthalen|47.692|8.646
+03426|Langwiesen|47.683|8.662
+03427|Schlatt TG|47.679|8.688
+03428|Diessenhofen|47.685|8.752
+03429|Schlattingen|47.667|8.770
+03461|Thayngen|47.746|8.702
+03463|Neuhausen Bad Bf|47.682|8.613
+03464|Beringen Bad Bf|47.695|8.574
+03465|Neunkirch|47.689|8.495
+03466|Wilchingen-Hallau|47.679|8.464
+03467|Trasadingen|47.666|8.437
+03501|Döttingen|47.575|8.256
+03502|Siggenthal-Würenlingen|47.521|8.241
+03503|Turgi|47.492|8.254
+03505|Wettingen|47.460|8.316
+03506|Killwangen-Spreitenbach|47.433|8.354
+03508|Dietikon|47.406|8.405
+03509|Schlieren|47.399|8.447
+03511|Neuenhof|47.451|8.331
+03512|Glanzenberg|47.399|8.420
+03525|Otelfingen Golfpark|47.456|8.402
+03526|Regensdorf-Watt|47.437|8.472
+03527|Buchs-Dällikon|47.453|8.436
+03528|Otelfingen|47.455|8.387
+03529|Würenlos|47.446|8.358
+04000|Pully-Nord|46.515|6.658
+04003|Bossière|46.510|6.699
+04007|Moreillon|46.508|6.786
+04010|La Conversion|46.513|6.678
+04011|Grandvaux|46.497|6.723
+04012|Puidoux|46.494|6.766
+04013|Chexbres-Village|46.481|6.779
+04014|Palézieux|46.543|6.838
+04015|Vevey-Funi|46.468|6.835
+04016|Palézieux-Village|46.557|6.829
+04017|Châtillens|46.571|6.816
+04018|Ecublens-Rue|46.610|6.811
+04021|Vauderens|46.621|6.850
+04023|Romont FR|46.694|6.912
+04024|Villaz-St-Pierre|46.721|6.961
+04025|Chénens|46.749|7.000
+04026|Cottens FR|46.751|7.035
+04027|Neyruz FR|46.766|7.065
+04028|Rosé|46.783|7.062
+04029|Matran|46.789|7.096
+04030|Villars-sur-Glâne|46.790|7.116
+04040|Corseaux-Cornalles|46.471|6.825
+04060|Bossonnens|46.526|6.853
+04061|Remaufens|46.524|6.877
+04062|Châtel-St-Denis|46.528|6.896
+04063|Semsales|46.573|6.927
+04064|La Verrerie|46.587|6.925
+04065|Vaulruz-Sud|46.619|6.990
+04066|Vuadens-Sud|46.618|7.020
+04067|La Tour-de-Trême|46.608|7.064
+04070|Montbovon|46.485|7.042
+04071|Lessoc|46.507|7.053
+04072|Albeuve|46.518|7.055
+04073|Neirivue|46.528|7.062
+04074|Villars-sous-Mont|46.544|7.073
+04075|Enney|46.565|7.085
+04077|Gruyères|46.583|7.073
+04078|Le Pâquier-Montbarry|46.595|7.060
+04079|La Tour-de-Trême Ronclina|46.606|7.061
+04084|Vaulruz-Nord|46.624|6.991
+04086|Bulle|46.619|7.053
+04088|Broc-Village|46.604|7.099
+04089|Broc-Chocolaterie|46.605|7.109
+04100|Fribourg/Freiburg|46.803|7.151
+04101|Düdingen|46.851|7.190
+04102|Schmitten FR|46.863|7.254
+04103|Flamatt|46.889|7.320
+04104|Thörishaus Station|46.905|7.357
+04105|Niederwangen|46.925|7.377
+04106|Bern Bümpliz Süd|46.938|7.395
+04108|Bern Europaplatz|46.944|7.406
+04113|Wünnewil|46.872|7.281
+04115|Thörishaus Dorf|46.894|7.352
+04117|Oberwangen|46.915|7.362
+04120|Moudon|46.668|6.803
+04121|Lucens|46.708|6.842
+04122|Granges-Marnand|46.759|6.894
+04123|Corcelles-Nord|46.835|6.960
+04124|Dompierre FR|46.854|6.985
+04125|Domdidier|46.868|7.011
+04126|Avenches|46.885|7.041
+04127|Faoug|46.908|7.075
+04128|Murten/Morat|46.925|7.115
+04129|Galmiz|46.951|7.153
+04130|Yvonand|46.801|6.747
+04131|Cheyres|46.817|6.786
+04132|Estavayer-le-Lac|46.844|6.843
+04133|Cugy FR|46.816|6.889
+04134|Payerne|46.820|6.940
+04135|Corcelles-Sud|46.829|6.957
+04136|Cousset|46.819|6.978
+04137|Léchelles|46.828|7.012
+04138|Grolley|46.832|7.066
+04139|Belfaux CFF|46.817|7.106
+04140|Muntelier-Löwenberg|46.938|7.133
+04141|Henniez|46.735|6.870
+04181|Givisiez|46.817|7.130
+04182|Belfaux-Village|46.823|7.110
+04183|Pensier|46.842|7.135
+04184|Courtepin|46.867|7.123
+04185|Cressier FR|46.900|7.150
+04186|Münchenwiler-Courgevaux|46.911|7.116
+04188|Sugiez|46.964|7.119
+04191|Flamatt Dorf|46.890|7.311
+04192|Neuenegg|46.894|7.300
+04194|Laupen BE|46.901|7.242
+04200|Yverdon-les-Bains|46.782|6.641
+04201|Grandson|46.806|6.642
+04203|Concise|46.851|6.723
+04204|Vaumarcus|46.878|6.758
+04205|Gorgier-St-Aubin|46.899|6.781
+04206|Bevaix|46.930|6.812
+04208|Boudry|46.959|6.835
+04209|Colombier NE|46.968|6.849
+04215|Travers|46.942|6.677
+04216|Noiraigue|46.955|6.722
+04217|Champ-du-Moulin|46.960|6.775
+04218|Bôle|46.969|6.838
+04219|Auvernier|46.980|6.878
+04220|Neuchâtel-Serrières|46.984|6.903
+04221|Neuchâtel|46.997|6.936
+04222|St-Blaise CFF|47.015|6.982
+04223|Cornaux NE|47.039|7.023
+04224|Cressier NE|47.052|7.040
+04225|Le Landeron|47.057|7.066
+04226|La Neuveville|47.063|7.095
+04228|Twann|47.094|7.157
+04229|Tüscherz|47.115|7.197
+04231|Les Deurres|46.986|6.899
+04232|Corcelles-Peseux|46.983|6.884
+04234|Chambrelien|46.967|6.812
+04236|Les Geneveys-sur-Coffrane|47.015|6.853
+04237|Les Hauts-Geneveys|47.047|6.875
+04284|La Presta Mines d'asphalte|46.931|6.654
+04285|Couvet|46.923|6.635
+04286|Môtiers NE|46.912|6.610
+04287|Fleurier|46.905|6.581
+04288|Buttes|46.888|6.553
+04289|St-Sulpice NE|46.909|6.563
+04291|La Brinaz|46.794|6.620
+04292|Valeyres-sous-Montagny|46.797|6.611
+04293|Essert-sous-Champvent|46.795|6.580
+04294|Vuiteboeuf|46.804|6.554
+04295|Baulmes|46.789|6.524
+04296|Six-Fontaines|46.774|6.499
+04298|Ste-Croix|46.819|6.501
+04300|Biel/Bienne|47.133|7.243
+04301|Frinvillier-Taubenloch|47.169|7.258
+04302|Reuchenette-Péry|47.190|7.247
+04303|La Heutte|47.190|7.225
+04304|Sonceboz-Sombeval|47.195|7.169
+04305|Corgémont|47.193|7.145
+04306|Cortébert|47.189|7.107
+04307|Courtelary|47.176|7.069
+04308|Cormoret|47.173|7.054
+04309|Villeret|47.160|7.020
+04310|St-Imier|47.152|7.001
+04311|Sonvilier|47.141|6.969
+04312|Renan BE|47.126|6.925
+04314|La Chaux-de-Fonds|47.098|6.826
+04315|Le Crêt-du-Locle|47.077|6.785
+04316|Le Locle|47.058|6.746
+04317|Le Locle-Col-des-Roches|47.050|6.726
+04321|La Chaux-de-Fonds Les Forges|47.091|6.813
+04325|Colombier NE Littorail|46.966|6.865
+04381|La Chaux-de-Fonds-Grenier|47.100|6.834
+04382|Le Reymond|47.087|6.844
+04383|La Corbatière|47.070|6.835
+04384|La Sagne-Eglise|47.051|6.819
+04385|La Sagne|47.040|6.802
+04386|Les Coeudres|47.023|6.780
+04387|Petit-Martel|47.010|6.755
+04388|Les Ponts-de-Martel|46.999|6.735
+04391|Les Frêtes|47.059|6.726
+04392|Les Brenets|47.067|6.707
+04398|Neuchâtel Place Pury Littorail|46.989|6.928
+04400|Kerzers|46.975|7.193
+04401|Fräschels|46.999|7.206
+04402|Kallnach|47.026|7.235
+04403|Bargen BE|47.040|7.261
+04404|Aarberg|47.044|7.279
+04410|Zollikofen|47.002|7.463
+04411|Münchenbuchsee|47.021|7.452
+04412|Schüpfen|47.042|7.386
+04413|Suberg-Grossaffoltern|47.059|7.339
+04414|Lyss|47.076|7.306
+04415|Busswil BE|47.099|7.319
+04416|Brügg BE|47.124|7.278
+04419|Biel Mett|47.145|7.272
+04441|Studen BE|47.112|7.301
+04461|Nidau|47.124|7.242
+04462|Lattrigen|47.097|7.214
+04463|Täuffelen|47.066|7.199
+04464|Hagneck|47.058|7.188
+04465|Lüscherz|47.048|7.177
+04466|Siselen-Finsterhennen|47.031|7.180
+04467|Brüttelen|47.021|7.148
+04468|Ins Dorf|47.006|7.107
+04469|Nidau Beunden|47.120|7.240
+04470|Ipsach Herdi|47.112|7.229
+04471|Ipsach|47.117|7.236
+04474|Mörigen|47.086|7.212
+04475|Gerolfingen|47.075|7.201
+04480|St-Blaise-Lac|47.012|6.985
+04481|Marin-Epagnier|47.009|7.011
+04482|Gampelen|47.009|7.056
+04484|Müntschemier|46.993|7.142
+04485|Ferenbalm-Gurbrü|46.954|7.219
+04486|Gümmenen|46.942|7.234
+04487|Rosshäusern|46.934|7.297
+04488|Bern Riedbach|46.941|7.334
+04489|Bern Bümpliz Nord|46.946|7.390
+04490|Zihlbrücke|47.009|7.031
+04509|Neuchâtel Port-de-Serrières|46.981|6.905
+04510|Auvernier Littorail|46.974|6.879
+04511|Boudry Littorail|46.950|6.839
+05000|Luzern|47.050|8.310
+05001|Meggen|47.050|8.383
+05002|Küssnacht am Rigi|47.084|8.434
+05003|Immensee|47.092|8.463
+05004|Arth-Goldau|47.049|8.549
+05006|Schwyz|47.026|8.632
+05007|Brunnen|46.999|8.610
+05011|Merlischachen|47.068|8.409
+05018|Meggen Zentrum|47.045|8.374
+05062|Goldau A4|47.044|8.547
+05063|Arth-Goldau RB|47.049|8.548
+05064|Kräbel|47.040|8.531
+05065|Fruttli|47.038|8.505
+05066|Rigi Klösterli|47.042|8.487
+05067|Rigi Wölfertschen-First|47.047|8.476
+05068|Rigi Staffel|47.054|8.474
+05069|Rigi Kulm|47.055|8.485
+05071|Grubisbalm|47.026|8.483
+05072|Freibergen|47.030|8.480
+05073|Romiti Felsentor|47.036|8.476
+05074|Rigi Kaltbad-First|47.044|8.467
+05075|Rigi Staffelhöhe|47.048|8.464
+05079|Mittlerschwanden|47.019|8.482
+05111|Sisikon|46.949|8.621
+05112|Flüelen|46.902|8.624
+05113|Altdorf UR|46.876|8.632
+05114|Erstfeld|46.820|8.650
+05119|Göschenen|46.666|8.589
+05163|Realp|46.599|8.504
+05164|Hospental|46.621|8.571
+05165|Andermatt|46.637|8.593
+05170|Nätschen|46.642|8.610
+05172|Oberalppass|46.660|8.671
+05173|Tschamut-Selva|46.657|8.709
+05174|Dieni|46.670|8.743
+05175|Rueras|46.678|8.755
+05176|Sedrun|46.681|8.770
+05177|Bugnei|46.682|8.787
+05178|Mumpé Tujetsch|46.682|8.827
+05179|Segnas|46.691|8.830
+05180|Acla da Fontauna|46.697|8.846
+05201|Airolo|46.528|8.609
+05202|Ambrì-Piotta|46.511|8.690
+05204|Faido|46.483|8.791
+05205|Lavorgo|46.441|8.840
+05207|Bodio TI|46.380|8.907
+05209|Biasca|46.352|8.974
+05212|Castione-Arbedo|46.223|9.041
+05213|Bellinzona|46.195|9.030
+05214|Giubiasco|46.174|9.004
+05216|Rivera-Bironico|46.124|8.925
+05217|Mezzovico|46.094|8.929
+05218|Taverne-Torricella|46.057|8.930
+05219|Lamone-Cadempino|46.040|8.932
+05226|Grindelwald Terminal|46.626|8.017
+05300|Lugano|46.005|8.947
+05301|Paradiso|45.989|8.947
+05302|Melide|45.956|8.948
+05303|Maroggia-Melano|45.932|8.974
+05304|Capolago-Riva S. Vitale|45.903|8.979
+05305|Mendrisio|45.869|8.979
+05306|Balerna|45.847|9.005
+05307|Chiasso|45.832|9.031
+05350|Sattel|47.082|8.634
+05362|Trübbach|47.075|9.485
+05367|Capolago Lago|45.906|8.981
+05372|S. Nicolao|45.886|8.989
+05373|Bellavista|45.911|9.001
+05374|Monte Generoso Vetta|45.928|9.019
+05390|Serocca|46.008|8.905
+05391|Lugano FLP|46.005|8.948
+05392|Magliaso Paese|45.983|8.891
+05393|Cappella-Agnuzzo|45.993|8.925
+05394|Bioggio|46.012|8.909
+05395|Agno|45.996|8.901
+05396|Magliaso|45.982|8.884
+05397|Caslano|45.978|8.876
+05398|Ponte Tresa|45.970|8.861
+05399|Sorengo|46.000|8.935
+05400|Locarno|46.172|8.801
+05401|Tenero|46.178|8.850
+05402|Gordola|46.179|8.866
+05404|Cadenazzo|46.153|8.942
+05405|Quartino|46.151|8.887
+05406|Magadino-Vira|46.145|8.850
+05407|S. Nazzaro|46.135|8.807
+05408|Ranzo-S. Abbondio|46.117|8.777
+05410|Gerra (Gambarogno)|46.122|8.785
+05412|Riazzino|46.175|8.886
+05415|S. Antonino|46.159|8.970
+05417|Minusio|46.174|8.820
+05467|Solduno San Martino|46.172|8.770
+05470|Locarno FART|46.173|8.803
+05471|Locarno S. Antonio|46.169|8.786
+05472|Solduno|46.169|8.778
+05473|Ponte Brolla|46.186|8.753
+05491|Tegna|46.186|8.743
+05492|Verscio|46.185|8.729
+05493|Cavigliano|46.184|8.721
+05494|Intragna|46.178|8.702
+05495|Corcapolo|46.169|8.676
+05496|Verdasio|46.165|8.649
+05497|Palagnedra|46.161|8.631
+05499|Camedo|46.155|8.611
+06000|Winterthur|47.500|8.724
+06001|Winterthur Grüze|47.499|8.751
+06002|Winterthur Seen|47.487|8.767
+06003|Sennhof-Kyburg|47.465|8.760
+06004|Kollbrunn|47.458|8.774
+06005|Rikon|47.445|8.796
+06006|Rämismühle-Zell|47.441|8.819
+06007|Turbenthal|47.437|8.844
+06008|Wila|47.418|8.848
+06009|Saland|47.394|8.854
+06010|Sirnach|47.462|9.001
+06011|Eschlikon TG|47.462|8.959
+06012|Guntershausen|47.474|8.917
+06013|Aadorf|47.488|8.903
+06014|Elgg|47.498|8.863
+06015|Räterschen|47.499|8.795
+06016|Oberwinterthur|47.508|8.760
+06017|Wiesendangen|47.526|8.776
+06018|Rickenbach-Attikon|47.535|8.789
+06019|Islikon|47.548|8.846
+06020|Seuzach|47.536|8.739
+06021|Dinhard|47.553|8.753
+06022|Thalheim-Altikon|47.570|8.758
+06023|Ossingen|47.615|8.724
+06024|Stammheim|47.635|8.789
+06025|Etzwilen|47.661|8.819
+06026|Hemishofen|47.678|8.833
+06027|Ramsen|47.707|8.821
+06035|Schottikon|47.500|8.812
+06036|Reutlingen|47.530|8.752
+06038|Winterthur Wallrüti|47.517|8.761
+06039|Schloss Laufen am Rheinfall|47.677|8.614
+06041|Embrach-Rorbas|47.521|8.587
+06042|Pfungen|47.516|8.647
+06043|Winterthur Wülflingen|47.506|8.681
+06044|Winterthur Töss|47.490|8.709
+06045|Hettlingen|47.545|8.695
+06046|Henggart|47.564|8.685
+06047|Andelfingen|47.594|8.678
+06048|Marthalen|47.631|8.656
+06049|Dachsen|47.667|8.614
+06100|Frauenfeld|47.558|8.897
+06101|Felben-Wellhausen|47.577|8.943
+06102|Hüttlingen-Mettendorf|47.582|8.975
+06103|Müllheim-Wigoltingen|47.588|9.015
+06104|Märstetten|47.583|9.062
+06105|Weinfelden|47.566|9.106
+06106|Bürglen TG|47.549|9.150
+06107|Erlen|47.551|9.226
+06108|Oberaach|47.553|9.271
+06109|Amriswil|47.550|9.302
+06118|Triboltingen|47.663|9.109
+06119|Kurzrickenbach Seepark|47.643|9.196
+06121|Romanshorn|47.566|9.379
+06122|Uttwil|47.586|9.340
+06123|Kesswil|47.596|9.317
+06124|Güttingen|47.609|9.292
+06125|Altnau|47.621|9.266
+06126|Münsterlingen-Scherzingen|47.633|9.227
+06127|Bottighofen|47.641|9.213
+06128|Kreuzlingen Hafen|47.649|9.182
+06131|Kreuzlingen|47.653|9.169
+06132|Tägerwilen-Gottlieben|47.660|9.133
+06133|Ermatingen|47.670|9.086
+06134|Mannenbach-Salenstein|47.674|9.053
+06135|Berlingen|47.673|9.022
+06136|Steckborn|47.664|8.981
+06137|Mammern|47.644|8.914
+06138|Eschenz|47.645|8.877
+06139|Stein am Rhein|47.656|8.855
+06143|Münsterlingen Spital|47.632|9.236
+06148|St. Katharinental|47.688|8.732
+06168|Tägerschen|47.509|9.025
+06169|Wiesengrund|47.502|8.949
+06170|Münchwilen Pflegeheim|47.481|8.992
+06171|Frauenfeld Marktplatz|47.554|8.899
+06173|Weberei Matzingen|47.527|8.922
+06174|Matzingen|47.520|8.933
+06175|Jakobstal|47.508|8.944
+06176|Wängi|47.496|8.953
+06177|Rosental|47.492|8.975
+06178|Münchwilen TG|47.477|8.999
+06179|Lüdem|47.542|8.902
+06181|Bronschhofen|47.475|9.035
+06182|Bettwiesen|47.499|9.021
+06183|Tobel-Affeltrangen|47.521|9.034
+06184|Märwil|47.533|9.069
+06185|Oppikon|47.552|9.062
+06188|Bronschhofen AMP|47.481|9.031
+06190|Bussnang|47.556|9.084
+06193|Kehlhof|47.572|9.170
+06195|Siegershausen|47.611|9.168
+06196|Lengwil|47.626|9.190
+06197|Kreuzlingen Bernrain|47.642|9.163
+06198|Tägerwilen Dorf|47.654|9.140
+06200|Wattwil|47.300|9.086
+06201|Lichtensteig|47.320|9.083
+06202|Dietfurt|47.344|9.078
+06203|Bütschwil|47.360|9.075
+06204|Lütisburg|47.385|9.071
+06205|Bazenheid|47.410|9.069
+06208|Uzwil|47.436|9.131
+06209|Flawil|47.415|9.190
+06210|Gossau SG|47.412|9.253
+06211|Arnegg|47.442|9.252
+06212|Hauptwil|47.477|9.252
+06213|Bischofszell Stadt|47.492|9.242
+06214|Sitterdorf|47.505|9.249
+06215|Bischofszell Nord|47.500|9.234
+06216|Kradolf|47.525|9.202
+06217|Sulgen|47.539|9.184
+06270|St. Gallen Marktplatz|47.426|9.377
+06271|Gontenbad|47.332|9.372
+06275|Steinegg|47.320|9.431
+06276|Strahlholz|47.367|9.432
+06277|Schwende|47.300|9.436
+06278|Seebleiche|47.477|9.517
+06280|Herisau Wilen|47.376|9.279
+06281|Waldstatt|47.358|9.286
+06282|Zürchersmühle|47.330|9.293
+06283|Urnäsch|47.318|9.286
+06284|Jakobsbad|47.320|9.328
+06285|Gonten|47.328|9.347
+06286|Appenzell|47.328|9.409
+06288|Weissbad|47.310|9.436
+06289|Wasserauen|47.286|9.429
+06290|Herisau|47.390|9.277
+06291|Schachen (Herisau)|47.385|9.243
+06292|Degersheim|47.373|9.200
+06293|Mogelsberg|47.364|9.142
+06294|Brunnadern-Neckertal|47.338|9.131
+06297|Ebnat-Kappel|47.264|9.121
+06299|Nesslau-Neu St. Johann|47.227|9.198
+06300|St. Gallen Winkeln|47.404|9.301
+06301|St. Gallen Bruggen|47.407|9.330
+06302|St. Gallen|47.423|9.370
+06303|St. Gallen St. Fiden|47.434|9.393
+06304|Mörschwil|47.475|9.414
+06305|Goldach|47.474|9.467
+06306|Rorschach Hafen|47.479|9.493
+06307|Horn|47.493|9.463
+06308|Arbon|47.511|9.433
+06309|Egnach|47.544|9.383
+06311|Rorschach|47.478|9.505
+06312|Staad SG|47.481|9.536
+06313|Rheineck|47.467|9.591
+06314|St. Margrethen SG|47.453|9.638
+06316|Au SG|47.436|9.641
+06317|Heerbrugg|47.410|9.627
+06318|Rebstein-Marbach|47.393|9.587
+06319|Altstätten SG|47.374|9.556
+06322|Rorschach Stadt|47.476|9.489
+06350|Walzenhausen|47.451|9.601
+06351|Ruderbach|47.462|9.595
+06352|Wartensee|47.472|9.534
+06353|Wienacht-Tobel|47.466|9.541
+06354|Schwendi bei Heiden|47.459|9.531
+06355|Heiden|47.446|9.537
+06361|St. Gallen Notkersegg|47.425|9.404
+06364|Vögelinsegg|47.416|9.436
+06366|Speicher|47.411|9.443
+06369|Trogen|47.407|9.461
+06371|St. Gallen Riethüsli|47.411|9.367
+06373|Niederteufen|47.392|9.368
+06375|Teufen AR|47.390|9.390
+06377|Bühler|47.373|9.421
+06378|Gais|47.361|9.451
+06379|Altstätten Stadt|47.377|9.537
+06392|St. Gallen Haggen|47.408|9.338
+06393|Wittenbach|47.463|9.389
+06394|Roggwil-Berg|47.486|9.392
+06395|Häggenschwil-Winden|47.504|9.359
+06396|Muolen|47.518|9.337
+06397|Steinebrunn|47.532|9.350
+06398|Neukirch-Egnach|47.539|9.376
+06400|Sandbüchel|47.475|9.522
+06470|Teufen AR Stofel|47.391|9.380
+06521|Oberei bei Wasen i.E.|47.043|7.777
+07002|Ostermundigen|46.957|7.481
+07003|Gümligen|46.934|7.505
+07005|Rubigen|46.899|7.545
+07006|Münsingen|46.873|7.559
+07007|Wichtrach|46.842|7.569
+07008|Kiesen|46.819|7.575
+07063|Worb Dorf|46.930|7.563
+07064|Vechigen|46.946|7.556
+07065|Boll-Utzigen|46.953|7.547
+07066|Stettlen|46.957|7.524
+07067|Deisswil|46.958|7.513
+07068|Bolligen|46.969|7.497
+07069|Ittigen bei Bern|46.973|7.484
+07070|Uetendorf|46.775|7.573
+07071|Seftigen|46.787|7.540
+07072|Burgistein|46.789|7.521
+07073|Thurnen|46.814|7.514
+07074|Kaufdorf|46.838|7.502
+07075|Toffen|46.858|7.496
+07076|Belp|46.889|7.499
+07077|Kehrsatz|46.909|7.472
+07078|Wabern bei Bern|46.929|7.446
+07079|Bern Weissenbühl|46.936|7.430
+07083|Köniz|46.925|7.415
+07084|Moos|46.910|7.401
+07085|Gasel|46.901|7.401
+07086|Niederscherli|46.886|7.388
+07087|Mittelhäusern|46.876|7.368
+07088|Lanzenhäusern|46.842|7.347
+07089|Schwarzenburg|46.819|7.343
+07091|Liebefeld|46.930|7.419
+07092|Belp Steinbach|46.895|7.493
+07093|Kehrsatz Nord|46.916|7.466
+07094|Uetendorf Allmend|46.773|7.595
+07095|Schwarzwasserbrücke|46.863|7.362
+07096|Papiermühle|46.974|7.477
+07100|Thun|46.755|7.630
+07270|Gruben|46.490|7.280
+07271|Schönried|46.504|7.291
+07272|Saanenmöser|46.517|7.311
+07273|Oeschseite|46.531|7.352
+07274|Blankenburg|46.541|7.385
+07275|Stöckli|46.517|7.389
+07276|St. Stephan|46.505|7.401
+07277|Matten i.S.|46.494|7.422
+07279|Lenk im Simmental|46.458|7.444
+07281|Grubenwald|46.580|7.383
+07284|Enge im Simmental|46.648|7.418
+07286|Ringoldingen|46.658|7.525
+07287|Burgholz|46.666|7.603
+07288|Eifeld|46.684|7.642
+07290|Zweisimmen|46.553|7.375
+07291|Weissenbach|46.604|7.374
+07292|Boltigen|46.627|7.390
+07293|Oberwil im Simmental|46.656|7.436
+07295|Därstetten|46.659|7.496
+07296|Erlenbach im Simmental|46.659|7.555
+07297|Oey-Diemtigen|46.660|7.579
+07298|Wimmis|46.676|7.636
+07299|Lattigen bei Spiez|46.691|7.650
+07361|Eigergletscher|46.575|7.974
+07362|Eigerwand|46.581|8.004
+07363|Eismeer|46.572|8.010
+07364|Jungfraujoch|46.547|7.982
+07372|Wengen|46.605|7.921
+07373|Wengernalp|46.576|7.939
+07374|Kleine Scheidegg|46.585|7.960
+07375|Alpiglen|46.600|8.002
+07376|Grindelwald Grund|46.623|8.023
+07378|Grütschalp|46.596|7.891
+07379|Mürren BLM|46.564|7.897
+07380|Grindelwald|46.624|8.033
+07381|Schwendi bei Grindelwald|46.630|8.003
+07382|Burglauenen|46.636|7.975
+07383|Lütschental|46.637|7.949
+07384|Lauterbrunnen|46.598|7.908
+07386|Breitlauenen|46.660|7.896
+07387|Schynige Platte|46.652|7.911
+07388|Wilderswil|46.666|7.870
+07389|Zweilütschinen|46.633|7.900
+07470|Lalden|46.301|7.910
+07471|Eggerberg|46.306|7.881
+07472|Ausserberg|46.312|7.844
+07473|Hohtenn|46.322|7.764
+07474|Goppenstein|46.368|7.755
+07475|Kandersteg|46.495|7.671
+07478|Frutigen|46.589|7.651
+07480|Reichenbach im Kandertal|46.625|7.690
+07481|Mülenen|46.638|7.691
+07483|Spiez|46.686|7.680
+07492|Interlaken Ost|46.691|7.870
+07493|Interlaken West|46.683|7.851
+07550|Allmend|46.594|7.932
+07552|Brandegg|46.609|8.011
+07555|Wengwald|46.609|7.914
+07560|Winteregg|46.582|7.896
+08001|Schönbühl SBB|47.019|7.499
+08003|Hindelbank|47.050|7.545
+08004|Lyssach|47.064|7.581
+08005|Burgdorf|47.061|7.622
+08006|Wynigen|47.105|7.663
+08008|Herzogenbuchsee|47.188|7.701
+08051|Bern Felsenau|46.968|7.444
+08052|Bern Tiefenau|46.973|7.450
+08053|Steinibach|46.984|7.457
+08054|Worblaufen|46.979|7.458
+08055|Unterzollikofen|46.992|7.457
+08056|Moosseedorf|47.016|7.485
+08057|Schönbühl RBS|47.020|7.498
+08059|Jegenstorf|47.048|7.508
+08060|Grafenried|47.080|7.512
+08061|Fraubrunnen|47.087|7.522
+08062|Büren zum Hof|47.096|7.519
+08063|Schalunen|47.110|7.524
+08064|Bätterkinden|47.130|7.534
+08066|Lohn-Lüterkofen|47.163|7.527
+08068|Biberist RBS|47.184|7.556
+08070|Oberzollikofen|46.997|7.462
+08071|Schönbühl Shoppyland|47.019|7.494
+08080|Oberburg|47.040|7.629
+08081|Burgdorf Steinhof|47.051|7.620
+08083|Burgdorf Buchmatt|47.066|7.608
+08084|Kirchberg-Alchenflüh|47.083|7.581
+08085|Aefligen|47.096|7.559
+08086|Utzenstorf|47.130|7.554
+08087|Wiler|47.152|7.556
+08088|Gerlafingen|47.171|7.565
+08089|Biberist Ost|47.181|7.566
+08101|Roggwil-Wynau|47.252|7.815
+08102|Murgenthal|47.265|7.832
+08103|Rothrist|47.306|7.879
+08151|Langenthal Gaswerk|47.225|7.782
+08152|Hard-Mumenthal|47.234|7.775
+08153|Aarwangen|47.241|7.770
+08154|Aarwangen Schloss|47.245|7.764
+08155|Bannwil|47.244|7.740
+08157|Holzhäusern|47.258|7.710
+08158|Scharnageln|47.263|7.701
+08159|Niederbipp Dorf|47.266|7.695
+08161|Kaltenherberg|47.237|7.800
+08162|Roggwil Dorf|47.239|7.822
+08163|St. Urban|47.232|7.836
+08164|St. Urban Ziegelei|47.227|7.836
+08168|Roggwil Buchägerten|47.236|7.832
+08173|Roggwil Schmitten|47.238|7.816
+08174|Gutenburg|47.182|7.793
+08181|Langenthal Süd|47.205|7.780
+08182|Lotzwil|47.190|7.789
+08183|Madiswil|47.167|7.796
+08184|Lindenholz|47.155|7.790
+08185|Kleindietwil|47.146|7.791
+08186|Rohrbach|47.137|7.814
+08187|Huttwil|47.114|7.843
+08193|Aarwangen Vorstadt|47.237|7.771
+08194|Huttwil Sportzentrum|47.111|7.830
+08200|Worb SBB|46.915|7.565
+08201|Tägertschi|46.882|7.581
+08202|Konolfingen|46.881|7.621
+08203|Zäziwil|46.900|7.663
+08204|Bowil|46.900|7.698
+08205|Signau|46.920|7.726
+08206|Emmenmatt|46.948|7.747
+08207|Langnau i.E.|46.939|7.784
+08208|Trubschachen|46.922|7.846
+08210|Escholzmatt|46.915|7.936
+08211|Schüpfheim|46.951|8.015
+08212|Hasle LU|46.978|8.047
+08213|Entlebuch|46.994|8.062
+08215|Wolhusen|47.056|8.080
+08216|Werthenstein|47.057|8.102
+08217|Schachen LU|47.038|8.143
+08218|Malters|47.039|8.182
+08219|Luzern Littau|47.053|8.257
+08250|Schwäbis|46.763|7.619
+08251|Steffisburg|46.773|7.615
+08252|Lädeli|46.782|7.609
+08253|Heimberg|46.791|7.606
+08254|Brenzikofen|46.818|7.611
+08255|Oberdiessbach|46.839|7.618
+08256|Stalden i.E.|46.871|7.623
+08260|Grosshöchstetten|46.905|7.635
+08261|Biglen|46.925|7.627
+08262|Walkringen|46.947|7.619
+08263|Bigenthal|46.965|7.623
+08264|Schafhausen i.E.|46.995|7.657
+08265|Hasle-Rüegsau|47.016|7.655
+08266|Lützelflüh-Goldbach|47.005|7.682
+08267|Ramsei|46.997|7.710
+08268|Zollbrück|46.976|7.741
+08269|Neumühle|46.966|7.749
+08271|Grünenmatt|47.008|7.724
+08272|Sumiswald-Grünen|47.025|7.737
+08273|Wasen i.E.|47.043|7.791
+08275|Affoltern-Weier|47.062|7.750
+08276|Häusernmoos|47.079|7.750
+08278|Dürrenroth|47.091|7.792
+08285|Gammenthal|47.035|7.738
+08286|Griesbach|47.044|7.742
+08287|Mussachen|47.090|7.773
+08292|Hüswil|47.129|7.906
+08293|Zell LU|47.137|7.926
+08294|Gettnau|47.140|7.970
+08295|Willisau|47.123|7.997
+08297|Menznau|47.083|8.041
+08301|Ringgenberg|46.704|7.900
+08302|Niederried|46.716|7.929
+08303|Oberried am Brienzersee|46.737|7.959
+08304|Ebligen|46.753|7.990
+08305|Brienz|46.755|8.039
+08306|Brienzwiler|46.746|8.091
+08308|Meiringen|46.727|8.184
+08309|Brünig-Hasliberg|46.758|8.139
+08310|Lungern|46.786|8.164
+08311|Kaiserstuhl OW|46.814|8.175
+08312|Giswil|46.837|8.186
+08313|Sachseln|46.871|8.238
+08314|Sarnen|46.895|8.248
+08316|Alpnach Dorf|46.941|8.275
+08317|Alpnachstad|46.955|8.278
+08318|Hergiswil NW|46.983|8.310
+08320|Hergiswil Matt|46.994|8.313
+08321|Luzern Allmend/Messe|47.035|8.303
+08323|Sarnen Nord|46.900|8.249
+08327|Ewil Maxon|46.861|8.219
+08329|Brienz West|46.757|8.020
+08350|Brienz BRB|46.755|8.038
+08351|Planalp|46.772|8.020
+08352|Brienzer Rothorn|46.787|8.038
+08384|Niederrickenbach Station|46.928|8.396
+08390|Stansstad|46.976|8.336
+08391|Stans|46.958|8.367
+08392|Dallenwil|46.934|8.392
+08394|Wolfenschiessen|46.908|8.395
+08396|Grafenort|46.871|8.372
+08399|Engelberg|46.819|8.402
+08456|Pilatus Kulm|46.979|8.256
+08458|Alpnachstad PB|46.956|8.277
+08464|Vitznau|47.009|8.482
+09002|Landquart|46.967|9.554
+09003|Maienfeld|47.004|9.529
+09004|Bad Ragaz|47.010|9.505
+09006|Chur Wiesental|46.862|9.531
+09050|Chur West|46.849|9.510
+09051|Haldenstein|46.877|9.533
+09053|Untervaz-Trimmis|46.919|9.559
+09054|Zizers|46.935|9.560
+09055|Igis|46.950|9.565
+09056|Landquart Ried|46.957|9.561
+09057|Malans GR|46.978|9.574
+09058|Seewis-Pardisla|46.977|9.632
+09059|Grüsch|46.981|9.646
+09060|Schiers|46.968|9.688
+09061|Furna|46.940|9.709
+09062|Jenaz|46.930|9.719
+09063|Fideris|46.922|9.734
+09064|Küblis|46.914|9.772
+09065|Saas im Prättigau|46.907|9.810
+09067|Klosters Dorf|46.884|9.875
+09068|Klosters Platz|46.870|9.881
+09069|Cavadürli|46.871|9.868
+09070|Davos Laret|46.848|9.873
+09071|Davos Wolfgang|46.832|9.855
+09072|Davos Dorf|46.810|9.842
+09073|Davos Platz|46.792|9.821
+09075|Davos Frauenkirch|46.767|9.799
+09076|Davos Glaris|46.745|9.780
+09077|Davos Monstein|46.716|9.760
+09078|Davos Wiesen|46.696|9.716
+09095|Klosters Selfranga|46.856|9.884
+09150|Chur Altstadt|46.847|9.531
+09152|Lüen-Castiel|46.832|9.613
+09153|St. Peter-Molinis|46.829|9.654
+09154|Peist|46.830|9.672
+09155|Langwies GR|46.820|9.707
+09156|Litzirüti|46.798|9.703
+09157|Arosa|46.784|9.679
+09168|Versam-Safien|46.807|9.310
+09169|Valendas-Sagogn|46.792|9.275
+09170|Castrisch|46.778|9.233
+09171|Ilanz|46.775|9.208
+09173|Rueun|46.775|9.146
+09174|Waltensburg/Vuorz|46.770|9.120
+09175|Tavanasa-Breil/Brigels|46.755|9.063
+09177|Rabius-Surrein|46.733|8.957
+09178|Sumvitg-Cumpadials|46.724|8.931
+09179|Disentis/Mustér|46.705|8.855
+09180|Felsberg|46.843|9.482
+09181|Domat/Ems|46.833|9.453
+09182|Domat/Ems Werk|46.829|9.431
+09183|Reichenau-Tamins|46.824|9.413
+09184|Bonaduz|46.810|9.398
+09185|Rhäzüns|46.800|9.399
+09186|Rothenbrunnen|46.768|9.419
+09187|Rodels-Realta|46.736|9.433
+09188|Cazis|46.720|9.433
+09189|Thusis|46.698|9.441
+09192|Tiefencastel|46.664|9.572
+09193|Surava|46.667|9.620
+09194|Alvaneu|46.671|9.651
+09195|Filisur|46.675|9.682
+09197|Bergün/Bravuogn|46.632|9.746
+09198|Preda|46.588|9.777
+09199|Spinas|46.560|9.845
+09250|Bever|46.550|9.888
+09251|Samedan|46.534|9.873
+09252|Celerina|46.514|9.858
+09253|St. Moritz|46.498|9.846
+09254|Punt Muragl|46.510|9.881
+09255|Pontresina|46.491|9.896
+09256|La Punt Chamues-ch|46.579|9.924
+09257|Madulain|46.587|9.938
+09258|Zuoz|46.600|9.961
+09259|S-chanf|46.612|9.982
+09260|Cinuos-chel-Brail|46.638|10.022
+09262|Zernez|46.698|10.090
+09263|Susch|46.752|10.079
+09264|Lavin|46.770|10.111
+09265|Guarda|46.772|10.150
+09266|Ardez|46.774|10.201
+09267|Ftan Baraigla|46.788|10.258
+09268|Scuol-Tarasp|46.794|10.287
+09269|Sagliains|46.765|10.103
+09352|Surovas|46.486|9.906
+09353|Morteratsch|46.451|9.940
+09354|Bernina Suot|46.445|9.970
+09356|Ospizio Bernina|46.409|10.020
+09357|Alp Grüm|46.374|10.031
+09358|Cavaglia|46.364|10.044
+09359|Cadera|46.345|10.051
+09361|Poschiavo|46.325|10.055
+09363|Li Curt|46.311|10.063
+09364|Le Prese|46.291|10.078
+09365|Miralago|46.273|10.100
+09366|Brusio|46.259|10.125
+09367|Campascio|46.245|10.132
+09368|Campocologno|46.234|10.142
+09369|Tirano|46.216|10.167
+09373|Bernina Lagalb|46.436|9.992
+09400|Oberriet SG|47.324|9.571
+09401|Rüthi SG|47.287|9.536
+09402|Salez-Sennwald|47.242|9.502
+09404|Buchs SG|47.168|9.479
+09406|Sevelen|47.125|9.494
+09411|Sargans|47.045|9.446
+09412|Mels|47.054|9.418
+09413|Flums|47.097|9.348
+09414|Walenstadt|47.120|9.313
+09416|Unterterzen|47.114|9.255
+09417|Murg|47.113|9.215
+09418|Mühlehorn|47.118|9.173
+16154|Bern Brünnen Westside|46.944|7.375
+16155|Lancy-Pont-Rouge|46.186|6.125
+16161|Bern Wankdorf|46.968|7.465
+16174|Genève-Stade|46.177|6.126
+16176|Klingnau|47.582|8.250
+16218|Winterthur Hegi|47.502|8.769
+16219|Mellingen Heitersberg|47.428|8.276
+16270|Arbon Seemoosriet|47.521|9.425
+16272|Genève-Champel|46.192|6.154
+16273|Genève-Eaux-Vives|46.201|6.167
+16274|Chêne-Bourg|46.197|6.197
+16283|Genève-Sécheron|46.222|6.145
+16350|Buchrain|47.094|8.357
+16764|Riehen|47.584|7.652
+17010|Riehen Niederholz|47.569|7.634
+17142|Lancy-Bachet|46.174|6.129
+17519|Stabio|45.850|8.944
+18452|Prilly-Malley|46.527|6.603
+18475|Mendrisio S. Martino|45.877|8.983
+19133|Fribourg/Freiburg Poya|46.816|7.157`;
+  const list = RAW.split('\n').filter(Boolean).map((l) => { const p = l.split('|'); return { id: '85' + p[0], name: p[1], lat: +p[2], lon: +p[3], n: 0 }; });
+  TB.stations = list;
+  for (const s of list) if (!TB.known.has(s.id)) TB.known.set(s.id, s);
+})();

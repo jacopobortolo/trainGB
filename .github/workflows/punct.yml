@@ -1,0 +1,78 @@
+# Pagine di puntualità di railpulse.ch: aggiornamento automatico (copia di riferimento: tools/punct-ci/punct.yml nel repository del sito).
+# Per ogni paese: scarica i riassunti mensili (file della release «punct-data»), guarda se la fonte ha un mese nuovo, ricalcola,
+# controlla i numeri e li carica sul sito (PUT /api/punct/…, SOCIAL_CRON_KEY). Senza mesi nuovi non fa niente (pochi secondi).
+# Avviato dal cronometro del sito il lunedì e il giovedì; lo schedule qui sotto è la riserva. Se un controllo fallisce il lavoro fallisce.
+name: punct
+on:
+  schedule:
+    - cron: '40 6 * * 1,4'
+  workflow_dispatch:
+    inputs:
+      only:
+        description: 'solo questi paesi (es. "fi nl"); vuoto = tutti'
+        default: ''
+      force:
+        description: '1 = rifà i file anche senza mesi nuovi'
+        default: ''
+      dry:
+        description: '1 = non carica niente sul sito'
+        default: ''
+permissions:
+  contents: write
+concurrency:
+  group: punct
+  cancel-in-progress: false
+env:
+  YEAR: '2026'   # l'anno delle pagine: a gennaio aggiunge dicembre e poi si ferma; il passaggio al 2027 lo decide il titolare
+jobs:
+  go:
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [ch, be, fi, nl, de, it, 'no']
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - id: want
+        run: |
+          O="${{ github.event.inputs.only }}"
+          if [ -z "$O" ] || echo " $O " | grep -q " ${{ matrix.cc }} "; then echo "yes=1" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/checkout@v4
+        if: steps.want.outputs.yes
+      - uses: actions/setup-python@v5
+        if: steps.want.outputs.yes
+        with:
+          python-version: '3.13'
+      - name: Librerie
+        if: steps.want.outputs.yes
+        run: |
+          case "${{ matrix.cc }}" in
+            de) pip install -q pyarrow ;;
+            no) pip install -q google-auth requests ;;
+          esac
+      - name: Riassunti dei mesi già fatti
+        if: steps.want.outputs.yes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p work && cd work
+          gh release download punct-data -R "$GITHUB_REPOSITORY" -p "punct-${{ matrix.cc }}.tar.gz"
+          tar xzf "punct-${{ matrix.cc }}.tar.gz" && rm "punct-${{ matrix.cc }}.tar.gz"
+          ls
+      - name: Aggiorna
+        id: up
+        if: steps.want.outputs.yes
+        env:
+          SOCIAL_CRON_KEY: ${{ secrets.SOCIAL_CRON_KEY }}
+          BQ_KEY_JSON: ${{ secrets.BQ_KEY_JSON }}
+        run: |
+          if [ -n "$BQ_KEY_JSON" ]; then printf '%s' "$BQ_KEY_JSON" > "$RUNNER_TEMP/bq.json"; export BQ_KEY="$RUNNER_TEMP/bq.json"; fi
+          A=""; [ "${{ github.event.inputs.force }}" = "1" ] && A="$A --force"; [ "${{ github.event.inputs.dry }}" = "1" ] && A="$A --dry"
+          python -X utf8 punct/tools/punct_update.py "${{ matrix.cc }}" "work/${{ matrix.cc }}" "$YEAR" $A
+      - name: Salva i riassunti nuovi
+        if: steps.up.outputs.changed == '1' && github.event.inputs.dry != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd work && tar czf "punct-${{ matrix.cc }}.tar.gz" "${{ matrix.cc }}"
+          gh release upload punct-data "punct-${{ matrix.cc }}.tar.gz" -R "$GITHUB_REPOSITORY" --clobber
