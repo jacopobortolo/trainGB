@@ -104,7 +104,9 @@ def main():
         print('no: manca la chiave BigQuery (BQ_KEY) e il %02d.%d non è ancora stato chiesto: saltata' % (t[1], t[0])); return
     if drop:
         last = [k for k in range(t[1], 0, -1) if have(cc, src, Y, k)][:1]
-        if not last or cc in ('no', 'it'): sys.exit('--drop: niente da togliere per ' + cc)
+        if not last or cc == 'it': sys.exit('--drop: niente da togliere per ' + cc)
+        if cc == 'no':   # anche la seconda risposta del mese: il giro rifà le due interrogazioni BigQuery (~35 GB sul TB gratuito)
+            for f in glob.glob(os.path.join(src, 'q-ycur-%d-*.json' % Y)): os.remove(f)
         os.remove(cube_path(cc, src, Y, last[0])); print(cc, 'prova: tolto il riassunto del %02d.%d' % (last[0], Y), flush=True)
     om = online_month(cc, Y)
     if om >= t[1] and not force and not drop:
