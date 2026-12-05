@@ -155,6 +155,19 @@ function merge(shard, list, day, final = true, redo = false) {   // redo: rifà 
 }
 // ---- curiosità e record per /stats (dal 24.11.2026): numeri di un giorno per paese, poi riassunti su 7 e 28 giorni (tt:factsraw → tt:facts) ----
 const catOf = (n) => { const s = String(n || ''), i = s.indexOf('|'); if (i > 0) return s.slice(0, i); const m = s.match(/^[A-Za-zÀ-ž]+/); return m ? m[0] : ''; };   // gestore se c'è, altrimenti la categoria (TGV, RE, AVE…)
+// Tipo di treno per la classifica dei paesi su /stats: 'ld' lunga percorrenza (alta velocità, intercity, notturni) o 'rg' regionali e suburbani.
+// È una STIMA dalla sigla del treno (dopo «gestore|» se c'è); Svezia: dal gestore (l'orario non ha la categoria); Gran Bretagna: nessuna sigla, null.
+const LDX = /^(ICE|TGV|AVE|AVLO|AVANT|OUIGO|IRYO|FR|FA|FB|ITALO|RJX?|RAILJET|EST|EUROSTAR|THA|YHT|ALVIA|EIP|EIC|LYRIA|INOUI|FRECCIAROSSA|IC|ICN|ICL|ICE|EC|ECE|IR|IRE|TLK|EX|SC|INTERCITY|INTERCIT[ÉE]S|IP|AP|NJ|EN|NIGHTJET|PE|D|INT|ICF|LYN)$/i;
+const LDCC = { no: /^(F|FLY)$/i, fi: /^(S|PYO|IC)$/i, cz: /^(R|Sp)$/i, sk: /^R$/i, ro: /^IR-?N?$/i };
+const CT_OLD = new Set(['de', 'fr', 'it', 'ch', 'es', 'pl', 'be', 'no', 'pt', 'ie', 'bg', 'lu', 'ee', 'at', 'fi', 'se']);   // paesi in cui la chiave di «op» dei giorni già raccolti è la sigla (o, per la Svezia, il gestore che basta)
+function typeOf(cc, n) {
+  if (cc === 'uk') return null;
+  const s = String(n || ''), i = s.indexOf('|'), op = i > 0 ? s.slice(0, i) : '', w = (i > 0 ? s.slice(i + 1) : s).trim().split(/[\s\d]+/).filter(Boolean);
+  if (cc === 'se') return /^(SJ|SNÄLL|MTRX|VY)/i.test(op || w[0] || '') ? 'ld' : 'rg';
+  if (!w.length) return op ? 'rg' : null;
+  const hit = (x) => !!x && (LDX.test(x) || !!(LDCC[cc] && LDCC[cc].test(x)));
+  return hit(w[0]) || (!op && hit(w[1])) ? 'ld' : 'rg';   // «NS Intercity 1500»: la sigla è la seconda parola
+}
 const mOf = (hm) => +String(hm).slice(0, 2) * 60 + +String(hm).slice(2);
 // zone dei paesi (js/eu-regions.js, tools/build_eu_regions.py): ogni fermata alla sua zona, per la mappa della puntualità
 let REG = null;
@@ -179,11 +192,12 @@ function zoneFinder(zones, pos) {
 }
 // un giorno di un paese: h = 24 ore di arrivo [corse, minuti, oltre 5]; op = per gestore o tipo [corse, minuti, oltre 5, soppresse];
 // st = fermate dove il ritardo cresce [id, nome, minuti guadagnati, passaggi, passaggi con +3 o più]; rg = per zona [passaggi, entro 5 min, minuti]
-function dayFacts(list, names, zoneOf) {
-  const h = Array.from({ length: 24 }, () => [0, 0, 0]), op = {}, st = new Map(), rg = {};
+function dayFacts(list, names, zoneOf, cc) {
+  const h = Array.from({ length: 24 }, () => [0, 0, 0]), op = {}, st = new Map(), rg = {}, ct = { ld: [0, 0, 0, 0], rg: [0, 0, 0, 0] };
   for (const x of list) {
-    const c = catOf(x.n), o = c ? (op[c] || (op[c] = [0, 0, 0, 0])) : null;
-    if (x.f === -999) { if (o) o[3]++; continue; }
+    const c = catOf(x.n), o = c ? (op[c] || (op[c] = [0, 0, 0, 0])) : null, ty = cc ? typeOf(cc, x.n) : null, q0 = ty ? ct[ty] : null;   // per tipo: [corse, minuti, oltre 5 min, soppresse]
+    if (x.f === -999) { if (o) o[3]++; if (q0) q0[3]++; continue; }
+    if (q0) { const d0 = Math.max(0, x.f); q0[0]++; q0[1] += d0; if (d0 > 5) q0[2]++; }
     const d = Math.max(0, x.f), hr = Math.floor(mOf(x.tm[x.tm.length - 1]) / 60) % 24;
     h[hr][0]++; h[hr][1] += d; if (d > 5) h[hr][2]++;
     if (o) { o[0]++; o[1] += d; if (d > 5) o[2]++; }
@@ -195,19 +209,22 @@ function dayFacts(list, names, zoneOf) {
     }
   }
   const stl = [...st.values()].filter((q) => q[3] >= 8).sort((a, b) => b[2] / b[3] - a[2] / a[3]).slice(0, 40);
-  return { h, op, st: stl, rg };
+  return cc ? { h, op, st: stl, rg, ct } : { h, op, st: stl, rg };
 }
 // treni della settimana: corse degli ultimi 7 giorni nella storia di un treno
 function weekRuns(t, dn) { const out = []; for (let i = Math.max(0, dn - 6 - t.d0); i < t.f.length && t.d0 + i <= dn; i++) { const v = t.f[i]; if (v != null) out.push(v); } return out; }
 // riassunto per la pagina (funzione pura: provata in tests/run.js)
 function summarizeFacts(raw, day, wk, pct) {
   const dn = dayNum(day), days = Object.keys(raw.days).filter((d) => dayNum(d) > dn - 28 && dayNum(d) <= dn).sort(), last7 = days.filter((d) => dayNum(d) > dn - 7);
-  const hours = {}, ops = {}, stAll = new Map(), rgs = {};
+  const hours = {}, ops = {}, stAll = new Map(), rgs = {}, cts = {};
   for (const d of days) for (const [cc, f] of Object.entries(raw.days[d])) {
     const H = hours[cc] || (hours[cc] = Array.from({ length: 24 }, () => [0, 0, 0]));
     f.h.forEach((v, i) => { H[i][0] += v[0]; H[i][1] += v[1]; H[i][2] += v[2]; });
     if (!last7.includes(d)) continue;
     const R = rgs[cc] || (rgs[cc] = {}); for (const [z, v] of Object.entries(f.rg || {})) { const q = R[z] || (R[z] = [0, 0, 0]); q[0] += v[0]; q[1] += v[1]; q[2] += v[2]; }
+    { const C = cts[cc] || (cts[cc] = { ld: [0, 0, 0, 0], rg: [0, 0, 0, 0] });   // per tipo di treno: dal giorno (ct) o, per i giorni raccolti prima, dalle sigle di «op»
+      if (f.ct) { for (const k of ['ld', 'rg']) for (let i = 0; i < 4; i++) C[k][i] += f.ct[k][i]; }
+      else if (CT_OLD.has(cc)) for (const [k, v] of Object.entries(f.op)) { const ty = typeOf(cc, k); if (ty) for (let i = 0; i < 4; i++) C[ty][i] += v[i]; } }
     const O = ops[cc] || (ops[cc] = {}); for (const [k, v] of Object.entries(f.op)) { const q = O[k] || (O[k] = [0, 0, 0, 0]); for (let i = 0; i < 4; i++) q[i] += v[i]; }
     for (const q of f.st) { const key = cc + '|' + q[0], z = stAll.get(key) || stAll.set(key, [cc, q[0], q[1], 0, 0, 0]).get(key); z[3] += q[2]; z[4] += q[3]; z[5] += q[4]; }
   }
@@ -218,6 +235,8 @@ function summarizeFacts(raw, day, wk, pct) {
     if (rows.length >= 2) out.ops[cc] = rows;
   }
   for (const [cc, R] of Object.entries(rgs)) { const o = {}; for (const [z, v] of Object.entries(R)) if (v[0] >= 30) o[z] = [v[0], Math.round((100 * v[1]) / v[0]), Math.round((10 * v[2]) / v[0]) / 10]; if (Object.keys(o).length) out.rg[cc] = o; }   // per zona: passaggi, % entro 5 min, ritardo medio (7 giorni)
+  out.cat = {};   // per paese e tipo: [treni arrivati, % con al massimo 5 min, ritardo medio, soppressi], ultimi 7 giorni, almeno 100 treni
+  for (const [cc, C] of Object.entries(cts)) { const o = {}; for (const k of ['ld', 'rg']) { const v = C[k]; if (v[0] >= 100) o[k] = [v[0], Math.round((1000 * (v[0] - v[2])) / v[0]) / 10, Math.round((10 * v[1]) / v[0]) / 10, v[3]]; } if (Object.keys(o).length) out.cat[cc] = o; }
   out.st = [...stAll.values()].filter((z) => z[4] >= 30).map((z) => [z[0], z[1], z[2], Math.round((10 * z[3]) / z[4]) / 10, z[4], Math.round((100 * z[5]) / z[4])]).sort((a, b) => b[3] - a[3]).slice(0, 15);
   return out;
 }
@@ -273,7 +292,7 @@ async function main() {
         const R = await regions(), pos = cc === 'ch' ? chPos : await D.stationsOf(cc);
         zoneOf = zoneFinder(R[cc], pos);
       } catch (e) { console.log(cc, 'zone:', e.message); }
-      factsDay[cc] = dayFacts(list, names, zoneOf);
+      factsDay[cc] = dayFacts(list, names, zoneOf, cc);
     }
     let ntr = 0; const means = [];
     {
@@ -321,5 +340,5 @@ async function main() {
     }
   }
 }
-module.exports = { zoneFinder, pip, dayFacts, summarizeFacts, weekRuns, catOf, perStop, numOf, trainsDay, trainsCh, merge, unmerge, dayNum };
+module.exports = { typeOf, zoneFinder, pip, dayFacts, summarizeFacts, weekRuns, catOf, perStop, numOf, trainsDay, trainsCh, merge, unmerge, dayNum };
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
