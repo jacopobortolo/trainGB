@@ -89,6 +89,13 @@ function trainsCh(tt, text, day) {
     const fin = dl[dl.length - 1]; if (fin == null || fin < -60 || fin > 600) continue;
     out.push({ ...base, f: fin, c: false, dl });
   }
+  for (const e of last.extra || []) {   // treni straordinari senza treno dell'orario (tools/dl_day.js, chAdded): un treno a sé, «EXT numero»
+    const ids = e.s.map((q) => String(q[0])), tm = e.s.map((q) => trnHm('ch', q[1] * 1000)), dl = []; let cur = null;
+    for (const q of e.s) { if (q[2] != null) cur = Math.round(q[2] / 60); dl.push(cur); }
+    const fin = dl[dl.length - 1]; if (fin == null || fin < -60 || fin > 600) continue;
+    const o = ids[0], d = ids[ids.length - 1];
+    out.push({ k: trnKey(o, tm[0], d), sh: trnShard('ch', o, d), n: e.n, ids, tm, f: fin, c: false, dl });
+  }
   return out;
 }
 // toglie da una fetta il contributo di un giorno (ritardo all'arrivo, medie per fermata del mese, corsa recente): serve a rifare un giorno provvisorio.

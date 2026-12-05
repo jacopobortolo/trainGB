@@ -351,7 +351,8 @@ function chLast(text, day, tt) {
 // («…sjyid…») e, dal 5.12.2026, con le fermate nel quinto campo [[UIC, ora programmata s, ritardo d'arrivo s|null]]. Il treno dell'orario che
 // sostituiscono non compare nel feed, quindi restava senza dato. Qui ogni corsa aggiunta si riporta al treno dell'orario con le stesse fermate
 // allo stesso minuto (almeno 2 e il 60 %, come js/rt-added.js), se quel treno non ha già una sua riga: i ritardi vanno alle sue fermate.
-// Una corsa aggiunta senza treno dell'orario (treno davvero nuovo) resta fuori: riepilogo e storico ragionano sui treni dell'orario.
+// Una corsa aggiunta senza treno dell'orario (treno straordinario), o che affianca un treno dell'orario che ha già la sua riga con un percorso
+// diverso (treno in due parti), finisce in last.extra = [{ id, n: nome, s: [[UIC, ora s, ritardo s|null]] }]: riepilogo e storico la contano come treno a sé.
 function chAdded(tt, last, day) {
   const add = []; for (const [id, x] of last) if (Array.isArray(x[4]) && x[4].length > 1 && !x[2]) add.push([id, x]);
   if (!add.length) return 0;
@@ -362,18 +363,25 @@ function chAdded(tt, last, day) {
     const n = list.length; list.push(t);
     for (let k = 0; k + 3 < f.length; k += 4) { const u = String(S[f[k]] ? S[f[k]][0] : f[k]); put(u + ':' + Math.floor((mid + f[k + 1]) / 60), n); put(u + ':' + Math.floor((mid + f[k + 2]) / 60), n); }
   }
-  let done = 0;
-  for (const [, x] of add) {
+  let done = 0; const mapped = new Set(), known = new Set(S.map((q) => String(q[0]))), extra = last.extra = [];
+  const more = (id, x, nm) => { const s = x[4].filter((q) => known.has(String(q[0]))); if (s.length > 1 && s.some((q) => q[2] != null)) { const num = /:(\d+)-\d+_\d{8}$/.exec(id); extra.push({ id, n: nm || (num ? 'EXT ' + num[1] : 'EXT'), s }); } };
+  for (const [aid, x] of add) {
     const s = x[4], cnt = new Map();
     for (const q of s) { const v = idx.get(q[0] + ':' + Math.floor(q[1] / 60)); if (v) for (const n of v) cnt.set(n, (cnt.get(n) || 0) + 1); }
     let best = -1, bc = 0; for (const [n, c] of cnt) if (c > bc) { bc = c; best = n; }
-    if (best < 0) continue;
+    if (best < 0) { more(aid, x); continue; }
     const t = list[best], f = t[4], nM = f.length / 4;
-    if (bc < 2 || bc < 0.6 * Math.min(nM, s.length) || last.has(String(t[3]))) continue;
+    if (bc < 2 || bc < 0.6 * Math.min(nM, s.length)) { more(aid, x); continue; }
+    if (mapped.has(String(t[3]))) continue;                                   // un'altra corsa aggiunta ha già dato i ritardi a questo treno
+    // il treno dell'orario ha già la sua riga: se la corsa aggiunta copre gran parte del suo percorso è lo stesso treno con un nuovo id (il feed lo ha
+    // sostituito durante il giorno) e vale lo stato più recente; se ne copre solo un pezzo è la seconda parte di un treno diviso: treno a sé
+    const own = last.get(String(t[3]));
+    if (own && bc < 0.6 * nM) { more(aid, x, String(t[0] || t[1] || '')); continue; }
+    if (own && !(x[1] > own[1])) continue;
     const dl = [];
     for (let k = 0; k + 3 < f.length; k += 4) { const u = String(S[f[k]] ? S[f[k]][0] : f[k]), q = s.find((y) => String(y[0]) === u); if (q && q[2] != null) dl.push([f[k + 3], q[2]]); }
     if (!dl.length) continue;
-    last.set(String(t[3]), [t[3] + '|' + day, x[1], 0, dl]); done++;
+    last.set(String(t[3]), [t[3] + '|' + day, x[1], 0, dl]); mapped.add(String(t[3])); done++;
   }
   return done;
 }
@@ -482,6 +490,15 @@ function summarizeCh(tt, text, day) {
     let key = '';
     if (TRN && f.length >= 8) { const utc = Date.UTC(+day.slice(0, 4), +day.slice(4, 6) - 1, +day.slice(6, 8)), mid = utc - +new Date(utc).toLocaleString('en-GB', { timeZone: 'Europe/Zurich', hour: '2-digit', hour12: false }) * 3600000; key = TRN.key(sid(f[0]), TRN.hm('ch', mid + f[2] * 1000), sid(f[f.length - 4])); }
     add(s, top, d, ['ch', String(t[0] || t[1] || ''), String(t[2] || '')], key);
+  }
+  if (last.extra && last.extra.length) {   // treni straordinari senza treno dell'orario: contati come treni in più
+    const nm = new Map((tt.stops || []).map((q) => [String(q[0]), q[1]]));
+    for (const e of last.extra) {
+      let d = null; for (const q of e.s) if (q[2] != null) d = Math.round(q[2] / 60);
+      s[0]++; if (d == null || d < -60 || d > 600) continue;
+      const o = String(e.s[0][0]), z = String(e.s[e.s.length - 1][0]);
+      add(s, top, d, ['ch', e.n, String(nm.get(z) || '')], TRN ? TRN.key(o, TRN.hm('ch', e.s[0][1] * 1000), z) : '');
+    }
   }
   return { s, top };
 }
