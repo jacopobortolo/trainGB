@@ -72,13 +72,7 @@ function trainsDay(cc, rows, reg, pos, bor) {
 // Svizzera: orario ?c=2 (stops [uic, nome, lat, lon]; trips [linea, categoria, destinazione, trip_id, [indice fermata, arrivo, partenza, seq …]] in secondi
 // dalla mezzanotte di Zurigo) e registro degli arrivi (righe ["trip_id|AAAAMMGG", ora del feed, soppressa, [[seq, ritardo s], …]])
 function trainsCh(tt, text, day) {
-  const last = new Map();
-  for (const l of text.split('\n')) {
-    if (!l || l[0] !== '[') continue;
-    let x; try { x = JSON.parse(l); } catch (e) { continue; }
-    const k = String(x[0]), b = k.lastIndexOf('|'); if (b < 0 || k.slice(b + 1) !== day) continue;
-    const id = k.slice(0, b), o = last.get(id); if (!o || x[1] >= o[1]) last.set(id, x);
-  }
+  const last = D.chLast(text, day, tt);   // con le corse aggiunte riportate al treno dell'orario (tools/dl_day.js, chAdded)
   const utc = Date.UTC(+day.slice(0, 4), +day.slice(4, 6) - 1, +day.slice(6, 8));
   const mid = utc - +new Date(utc).toLocaleString('en-GB', { timeZone: 'Europe/Zurich', hour: '2-digit', hour12: false }) * 3600000;
   const S = tt.stops || [], out = [];
