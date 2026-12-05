@@ -1,6 +1,6 @@
 """Aggiornamento di una pagina di puntualità (lavoro su GitHub, repository pubblico trainGB, workflow punct.yml; anche a mano in locale).
 
-  python tools/punct_update.py <ch|be|fi|nl|de|it|no|cz> <cartella dei riassunti> [anno] [--force] [--dry]
+  python tools/punct_update.py <ch|be|fi|nl|de|it|no|cz|ie> <cartella dei riassunti> [anno] [--force] [--dry]
 
 1. Guarda fino a che mese arriva la pagina ONLINE: se è già all'ultimo mese intero non fa niente (esce 0, «niente di nuovo»).
 2. Altrimenti lancia lo script del paese, che scarica solo i mesi che mancano e riscrive js/punct-…js e data/…csv.
@@ -17,12 +17,15 @@ Cartella dei riassunti (una per paese, tenuta come file della «release» punct-
   fi  cube/ + stations.json        nl  cube/ + stations-*.csv        de  cube/ + bv-cube/ + stada.json
   it  cube/ (l'archivio di TrainStats, 1,8 GB, si scarica solo quando manca un mese e poi si cancella)
   cz  cube/ + stops.csv (i giorni grezzi di RtView si scaricano solo per i mesi nuovi, uno ogni 5 s come chiesto dall'autore, e sul lavoro si cancellano dopo il riassunto)
+  ie  cube/ + stations.xml + codes-<anno>.json (i giorni di Irish Rail si scaricano solo per i mesi nuovi, ~8 richieste al secondo, ~75 minuti
+      per un mese, e sul lavoro si cancellano dopo il riassunto; l'orario GTFS attuale, per i codici dei treni, si riscarica ogni volta)
   no  q-years-<anno>.json (MAI rifatto: ~100 GB di BigQuery), q-cur/q-ycur dell'ultimo mese, quays.csv, ends-<anno>.csv, se-outline.json
 La Norvegia ha bisogno della chiave BigQuery (variabile BQ_KEY = percorso del file): senza, si salta senza errore."""
 import calendar, datetime as dt, glob, os, shutil, subprocess, sys, urllib.request
 import punct_push
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+IE_GTFS = 'https://www.transportforireland.ie/transitData/Data/GTFS_Irish_Rail.zip'
 IT_ZIP = 'https://www.dropbox.com/scl/fo/uv5rz6y6gqpkpciyymg0b/ALu4uc7oD0v_iGdFsSYYJZE?rlkey=smo0xhqe4ha7bxjnwfsooagg3&dl=1'
 
 
@@ -91,6 +94,21 @@ def country(cc, src, Y, m):
             if os.environ.get('GITHUB_ACTIONS') and os.path.exists(z): os.remove(z)   # in locale lo zip resta
     elif cc == 'no':
         run('no_punct.py', src, y)
+    elif cc == 'ie':
+        try:
+            miss = [k for k in range(1, m + 1) if not have(cc, src, Y, k)]
+            if miss:
+                try: fetch(IE_GTFS, os.path.join(src, 'gtfs.zip'))   # codici dei treni dell'orario attuale, oltre a codes-<anno>.json
+                except Exception as e: print('orario GTFS non scaricato (restano i codici dell'anno):', e, flush=True)
+                a = '%d%02d01' % (Y, miss[0]); b = '%d%02d%02d' % (Y, miss[-1], calendar.monthrange(Y, miss[-1])[1])
+                for k in range(3):   # un giorno con codici senza risposta non si scrive: si riprova (i giorni già scritti si saltano)
+                    r = subprocess.run([sys.executable, '-I', '-X', 'utf8', os.path.join(HERE, 'ie_hist.py'), src, 'days', a, b], env=dict(os.environ, RATE=os.environ.get('RATE', '8')))
+                    n = len(glob.glob(os.path.join(src, 'days', '%d%02d??.json.gz' % (Y, miss[-1]))))
+                    if n == calendar.monthrange(Y, miss[-1])[1]: break
+                    print('ie: giorni scaricati del %02d.%d: %d, riprovo' % (miss[-1], Y, n), flush=True)
+            run('ie_punct.py', src, y, '-j', '2')
+        finally:   # i giorni grezzi non vanno nel file dei riassunti
+            if os.environ.get('GITHUB_ACTIONS'): shutil.rmtree(os.path.join(src, 'days'), ignore_errors=True)
     elif cc == 'cz':
         try:
             run('cz_punct.py', src, y, '-j', '2')
@@ -100,7 +118,7 @@ def country(cc, src, Y, m):
 
 def main():
     a = [x for x in sys.argv[1:] if not x.startswith('-')]
-    if len(a) < 2 or a[0] not in ('ch', 'be', 'fi', 'nl', 'de', 'it', 'no', 'cz'): sys.exit(__doc__)
+    if len(a) < 2 or a[0] not in ('ch', 'be', 'fi', 'nl', 'de', 'it', 'no', 'cz', 'ie'): sys.exit(__doc__)
     cc, src = a[0], a[1]; Y = int(a[2]) if len(a) > 2 else 2026
     force, dry, drop = '--force' in sys.argv, '--dry' in sys.argv, '--drop' in sys.argv
     if drop and not dry: sys.exit('--drop solo con --dry')
