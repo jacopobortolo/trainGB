@@ -344,8 +344,31 @@ function chLast(text, day, tt) {
     const k = String(x[0]), b = k.lastIndexOf('|'); if (b < 0 || k.slice(b + 1) !== day) continue;
     const id = k.slice(0, b), o = last.get(id); if (!o || x[1] >= o[1]) last.set(id, x);
   }
-  if (tt) chAdded(tt, last, day);
+  if (tt) { chAlias(tt, last, day); chAdded(tt, last, day); }
   return last;
+}
+// Cambio di versione dell'orario a metà giornata (visto il 3.12.2026 alle 14:50: da quel momento il feed usa i trip_id della nuova versione, due
+// terzi diversi): le corse del pomeriggio stanno nel registro con un id che l'orario del giorno non ha. Lo stesso id sta però nell'orario del
+// giorno DOPO (tt.next, costruito dalla versione nuova): da lì si prendono fermate e orari e si ritrova il treno di oggi con la stessa firma
+// (prima fermata, ora di partenza, ultima fermata, ora d'arrivo, numero di fermate). I ritardi passano a lui, fermata per fermata.
+function chAlias(tt, last, day) {
+  const nx = tt.next; if (!nx || !nx.trips) return 0;
+  const have = new Set((tt.trips || []).map((t) => String(t[3])));
+  const miss = []; for (const [id, x] of last) if (!have.has(id) && !Array.isArray(x[4])) miss.push(id);
+  if (!miss.length) return 0;
+  const sig = (T, t) => { const f = t[4] || [], S = T.stops || [], u = (i) => String(S[f[i]] ? S[f[i]][0] : f[i]); return f.length < 8 ? '' : u(0) + '|' + f[2] + '|' + u(f.length - 4) + '|' + f[f.length - 3] + '|' + f.length / 4; };
+  const bySig = new Map(); for (const t of tt.trips || []) { const k = sig(tt, t); if (k) bySig.set(k, bySig.has(k) ? null : t); }   // firma doppia: non si sa quale, niente
+  const byId = new Map(nx.trips.map((t) => [String(t[3]), t]));
+  let done = 0;
+  for (const id of miss) {
+    const n = byId.get(id); if (!n) continue;
+    const t = bySig.get(sig(nx, n)); if (!t) continue;
+    const tid = String(t[3]), x = last.get(id), own = last.get(tid);
+    if (own && !(x[1] > own[1])) continue;                     // il treno ha già uno stato più recente col suo id
+    const fn = n[4], ft = t[4], sq = new Map(); for (let i = 3; i < fn.length; i += 4) sq.set(fn[i], ft[i]);   // stop_sequence della versione nuova → di oggi (stessa posizione)
+    last.set(tid, [tid + '|' + day, x[1], x[2], (x[3] || []).filter((q) => sq.has(q[0])).map((q) => [sq.get(q[0]), q[1]])]); last.delete(id); done++;
+  }
+  return done;
 }
 // Corse AGGIUNTE dal feed (non nell'orario statico: treni di orari modificati per lavori, straordinari): il registro le scrive con il loro id
 // («…sjyid…») e, dal 5.12.2026, con le fermate nel quinto campo [[UIC, ora programmata s, ritardo d'arrivo s|null]]. Il treno dell'orario che
@@ -401,7 +424,11 @@ async function dayData(ccs, day, dir, noreg) {
       s.tt = dir ? JSON.parse(fs.readFileSync(path.join(dir, 'tt-' + cc + '.json'), 'utf8')) : await (await get(SITE + '/api/live/tt/' + (cc === 'ch' ? day + '?c=2' : cc + '-' + day + '?v=1'))).json();
       s.text = noreg ? '' : dir ? fs.readFileSync(path.join(dir, 'reg-' + cc + '.txt'), 'utf8') : await (await get(SITE + '/api/social/dl/' + cc + '/day/' + day + '?to=' + toHour(day), true)).text();
       if (cc !== 'ch') { s.rows = realRows(cc, s.tt.t); s.reg = await regOf(cc, s.text, day, dir); try { s.pos = await stationsOf(cc); } catch (e) { s.pos = null; } }
-      else { const c = chRows(s.tt, day); s.rows = c.rows; s.pos = c.pos; s.last = chLast(s.text, day, s.tt); }
+      else {
+        // orario del giorno dopo: serve a ritrovare i treni quando il feed cambia versione dell'orario a metà giornata (chAlias)
+        if (!dir) try { const nd = new Date(Date.UTC(+day.slice(0, 4), +day.slice(4, 6) - 1, +day.slice(6, 8)) + 86400000).toISOString().slice(0, 10).replace(/-/g, ''); const r2 = await get(SITE + '/api/live/tt/' + nd + '?c=2'); s.tt.next = await r2.json(); } catch (e) { /* senza: resta l'abbinamento per id */ }
+        const c = chRows(s.tt, day); s.rows = c.rows; s.pos = c.pos; s.last = chLast(s.text, day, s.tt);
+      }
     } catch (e) { s.err = e; }
   }
   const rows = {}, pos = {};
@@ -579,5 +606,5 @@ async function main() {
   console.log('caricato:', r.status, await r.text());
   if (!r.ok) throw new Error('caricamento fallito');
 }
-module.exports = { chAdded, parseReg, keysOf, delayOf, finalOf, joinUk, summarize, summarizeCh, gpsDelay, stationsOf, usable, toHour, exactFi, exactSe, exactOf, exactDay, regOf, noStops, exactUk, ukStops, realRows, perStop, perStopReg, far, matchPairs, winEv, plx, setPlx, plxLoad, dedupeTop, ROWOF, dayData, chRows, chLast, chStops, SRC };
+module.exports = { chAlias, chAdded, parseReg, keysOf, delayOf, finalOf, joinUk, summarize, summarizeCh, gpsDelay, stationsOf, usable, toHour, exactFi, exactSe, exactOf, exactDay, regOf, noStops, exactUk, ukStops, realRows, perStop, perStopReg, far, matchPairs, winEv, plx, setPlx, plxLoad, dedupeTop, ROWOF, dayData, chRows, chLast, chStops, SRC };
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
