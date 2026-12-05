@@ -99,7 +99,7 @@ def country(cc, src, Y, m):
             miss = [k for k in range(1, m + 1) if not have(cc, src, Y, k)]
             if miss:
                 try: fetch(IE_GTFS, os.path.join(src, 'gtfs.zip'))   # codici dei treni dell'orario attuale, oltre a codes-<anno>.json
-                except Exception as e: print('orario GTFS non scaricato (restano i codici dell'anno):', e, flush=True)
+                except Exception as e: print("orario GTFS non scaricato (restano i codici dell'anno):", e, flush=True)
                 a = '%d%02d01' % (Y, miss[0]); b = '%d%02d%02d' % (Y, miss[-1], calendar.monthrange(Y, miss[-1])[1])
                 for k in range(3):   # un giorno con codici senza risposta non si scrive: si riprova (i giorni già scritti si saltano)
                     r = subprocess.run([sys.executable, '-I', '-X', 'utf8', os.path.join(HERE, 'ie_hist.py'), src, 'days', a, b], env=dict(os.environ, RATE=os.environ.get('RATE', '8')))
