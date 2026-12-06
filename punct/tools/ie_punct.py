@@ -126,13 +126,14 @@ def main():
     print('stazioni', len(NAMES), 'nella Repubblica', len(REP))
     # mesi interi: tutti i giorni del mese scaricati
     byym = collections.defaultdict(list)
-    for f in sorted(glob.glob(os.path.join(src, 'days', '%d????.json.gz' % Y))): byym[os.path.basename(f)[:6]].append(f)
+    for f in sorted(glob.glob(os.path.join(src, 'days', '20??????.json.gz'))):
+        if int(os.path.basename(f)[:4]) <= Y: byym[os.path.basename(f)[:6]].append(f)
     import calendar
     have = lambda ym: os.path.exists(os.path.join(src, 'cube', 'c%s.pkl' % ym))
-    full = sorted(ym for ym, fs in byym.items() if len(fs) == calendar.monthrange(int(ym[:4]), int(ym[4:]))[1])
-    jobs = [(src, ym, byym[ym], NAMES, REP) for ym in full if not have(ym)]
+    allfull = sorted(ym for ym, fs in byym.items() if len(fs) == calendar.monthrange(int(ym[:4]), int(ym[4:]))[1])
+    jobs = [(src, ym, byym[ym], NAMES, REP) for ym in allfull if not have(ym)]
     # mesi utilizzabili: riassunto già fatto (sul lavoro di GitHub i giorni dei mesi vecchi non ci sono più) o giorni tutti presenti
-    full = sorted(set(full) | {'%d%02d' % (Y, m) for m in range(1, 13) if have('%d%02d' % (Y, m))})
+    full = sorted({ym for ym in allfull if ym[:4] == str(Y)} | {'%d%02d' % (Y, m) for m in range(1, 13) if have('%d%02d' % (Y, m))})
     if jobs:
         with Pool(J) as p: p.map(month, jobs)
     cur = [ym for ym in full if ym[4:] == '%02d' % (full.index(ym) + 1)]   # di fila da gennaio
@@ -178,12 +179,38 @@ def main():
     for (h, we), v in Hh.items():
         if not we: hh[h][0] += v[0]; hh[h][1] += v[1]
     months = [[m, pc(v[1], v[0])] for m, v in sorted(mm.items())]
-    years = [[Y, pc(T[1], T[0]), T[0], pc(T[0], sched - canc), pc(T[1], T[0]), None]]
+    # anni passati INTERI (12 riassunti mensili): tabella degli anni sulle stazioni presenti in tutti gli anni, curva di tutti i mesi
+    PAST = {}
+    for y in range(2012, Y):
+        yms = ['%d%02d' % (y, m) for m in range(1, 13)]
+        if not all(have(ym) for ym in yms): continue
+        g = PAST[y] = dict(S={}, sched=0, mon=[], ln={})
+        for ym in yms:
+            q = pickle.load(open(os.path.join(src, 'cube', 'c%s.pkl' % ym), 'rb'))
+            add(g['S'], q['S'], 4); g['sched'] += q['sched'] - q['canc']
+            for (lid, di, s), v in q['A'].items():
+                x = g['ln'].setdefault(lid, [0, 0]); x[0] += v[0]; x[1] += v[1]
+            g['mon'].append((int(ym), sum(v[0] for v in q['S'].values()), sum(v[1] for v in q['S'].values())))
+    yy = sorted(PAST) + [Y]
+    YS = {y: PAST[y]['S'] for y in PAST}; YS[Y] = S
+    SCH = {y: PAST[y]['sched'] for y in PAST}; SCH[Y] = sched - canc
+    panel = [s for s in S if s in REP and all(s in YS[y] and YS[y][s][0] >= 1500 for y in yy)]
+    years = []
+    for y in yy:
+        t0 = sum(v[0] for s, v in YS[y].items() if s in REP); t1 = sum(v[1] for s, v in YS[y].items() if s in REP)
+        n = sum(YS[y][s][0] for s in panel); l = sum(YS[y][s][1] for s in panel)
+        years.append([y, pc(l, n), n, pc(t0, SCH[y]), pc(t1, t0), None])
+    monthly = [[ym, pc(l, n)] for y in sorted(PAST) for ym, n, l in PAST[y]['mon'] if n] + [[Y * 100 + m, p] for m, p in months]
+    for r in lines:   # storia della linea: stessa linea (tipo e capolinea), almeno 3000 arrivi nell'anno
+        lid = r[1] + '|' + '|'.join(sorted((r[2], r[3])))
+        r[9] = [(pc(PAST[y]['ln'][lid][1], PAST[y]['ln'][lid][0]) if PAST[y]['ln'].get(lid, [0])[0] >= 3000 else None) for y in sorted(PAST)] + r[9]
+    for s, r in zip(st, stns):
+        r[6] = [(pc(YS[y][s][1], YS[y][s][0]) if YS[y].get(s, [0])[0] >= 500 else None) for y in sorted(PAST)] + r[6]
     out = dict(cc='ie', y=Y, frm=days[0], to=days[-1], days=len(days), n=T[0], sched=sched - canc, runs=sum(R.values()),
                p3=pc(T[1], T[0]), p5=pc(T[2], T[0]), avg=round(T[3] / T[0]), wk=[pc(wd[0][1], wd[0][0]), pc(wd[1][1], wd[1][0])],
                canc=pc(canc, sched), months=months, hours=[[h, pc(v[1], v[0])] for h, v in sorted(hh.items()) if v[0] > T[0] / 200],
                worst=dl[:10], best=dl[-5:][::-1], cal=cal, ops=[], hist={'r': HG}, lines=lines, stations=stns,
-               yy=[Y], years=years, panel=len(st), monthly=[[Y * 100 + m, p] for m, p in months])
+               yy=yy, years=years, panel=len(panel), monthly=monthly)
     HEAD = "// Generato da tools/ie_punct.py dallo storico dei treni dell'API di Irish Rail: non modificare a mano.\n"
     w = lambda rel, txt: open(os.path.join(ROOT, rel), 'w', encoding='utf-8', newline='\n').write(txt)
     w('js/punct-ie-%d.js' % Y, HEAD + 'window.TB_PUNCT = ' + json.dumps(out, ensure_ascii=False, separators=(',', ':')) + ';\n')
@@ -200,6 +227,8 @@ def main():
     wcsv('line-stops', ['line', 'from', 'to', 'towards', 'stop_order', 'stop', 'arrivals', 'on_time_3min_pct'],
          [[lines[i][1], lines[i][2], lines[i][3], d[0], k + 1] + s for i, ds in enumerate(lstops) for d in ds[0] for k, s in enumerate(d[2])])
     wcsv('days', ['date', 'on_time_3min_pct'], cal)
+    if len(yy) > 1: wcsv('years', ['year', 'on_time_3min_pct_fixed_stations', 'arrivals_fixed_stations', 'measured_pct', 'on_time_3min_pct_all'], [[y[0], y[1], y[2], y[3], y[4]] for y in years])
+    print('anni (anno, tutte, insieme fisso, copertura)', [(y[0], y[4], y[1], y[3]) for y in years], 'insieme fisso', len(panel))
     print('arrivi', T[0], 'su', sched, 'soppressi', canc, out['canc'], '% | p3', out['p3'], 'p5', out['p5'], 'ritardo medio s', out['avg'], '| linee', len(lines), 'stazioni', len(stns))
     print('feriali/fine settimana', out['wk'], 'mesi', months)
     print('peggiori', [(r[1], r[2], r[3], r[4], r[5]) for r in lines[:8]]); print('migliori', [(r[1], r[2], r[3], r[5]) for r in lines[-5:]])
