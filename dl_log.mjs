@@ -205,6 +205,19 @@ async function frRt(request, url, env, ctx) {
 }
 
 // worker/rtx.js
+var hrMap = null;
+var hrAt = 0;
+async function hrTrips(env) {
+  if (Date.now() - hrAt < 36e5) return hrMap || HR_TRIPS;
+  hrAt = Date.now();
+  try {
+    const r = env && env.DB ? await env.DB.prepare("SELECT body FROM live WHERE k = 'tt:hr-trips'").first() : null;
+    const j = r && r.body ? JSON.parse(r.body) : null;
+    if (j && j.m && Object.keys(j.m).length >= 300) hrMap = j.m;
+  } catch (e) {
+  }
+  return hrMap || HR_TRIPS;
+}
 var UA2 = { "User-Agent": "RailPulse/1.0 (+https://railpulse.ch; railpulse.ch@gmail.com)", "Accept-Encoding": "gzip" };
 var FEEDS = {
   si: { urls: ["https://rt.gtfs.derp.si/sources/ijpp/trip_updates"], prefix: "si:" },
@@ -219,8 +232,8 @@ var FEEDS = {
   // Lettonia: feed baltico di pieturas.lv (5 MB, tutti i mezzi) letto dal job tools/lv_rt.py: ritardi e GPS dei treni Vivi, PUT /api/live/tt/lv-rt
   at: { d1: "tt:at-rt" },
   // Austria, solo i treni della Stiria: GTFS-Realtime del Verkehrsverbund Steiermark (porte non raggiungibili dai Worker) letto dal job tools/at_rt.py
-  hr: { urls: ["https://rt.gtfs.baguette.pirnet.si/gtfs-rt/HZPP/trip_updates.pb"], map: (id) => {
-    const n = HR_TRIPS[id.replace(/_\d+$/, "")];
+  hr: { urls: ["https://rt.gtfs.baguette.pirnet.si/gtfs-rt/HZPP/trip_updates.pb"], trips: true, map: (id, M) => {
+    const n = (M || HR_TRIPS)[id.replace(/_\d+$/, "")];
     return n ? "hr:" + n : null;
   } },
   // HŽPP (dal 24.11.2026): trip_id dell'orario ufficiale («i-tr1052_51») → numero del treno (worker/hr-trips.js, tools/hr_trips.py) = il nostro codice «hr:<numero>»
@@ -276,6 +289,7 @@ async function rtxRt(cc, request, url, env, ctx) {
   try {
     const d = {};
     let ts = 0, ok = 0, err = "";
+    const M = F.trips ? await hrTrips(env) : null;
     await Promise.all(F.urls.map(async (u) => {
       try {
         const r = await fetch(u, { headers: UA2, signal: AbortSignal.timeout(8e3), cf: { cacheTtl: 20, cacheEverything: true } });
@@ -288,7 +302,7 @@ async function rtxRt(cc, request, url, env, ctx) {
         for (const t of x.trips) {
           let k;
           if (F.map) {
-            k = F.map(t.id);
+            k = F.map(t.id, M);
             if (!k) continue;
           } else if (F.idre) {
             const m = F.idre.exec(t.id);
@@ -1717,6 +1731,12 @@ async function main() {
     for (const [, k, ts, body2] of recs) mem.set(k, { ts, body: body2 });
     console.log("stato letto:", recs.length, "voci,", Math.round(text.length / 1024), "kB,", Date.now() - t0, "ms");
   } else console.log("senza chiave: prova a secco, solo i feed pubblici");
+  try {
+    const r = await fetch(SITE + "/api/live/tt/hr-trips", { headers: { "User-Agent": "railpulse-log" }, signal: AbortSignal.timeout(2e4) });
+    if (r.ok) mem.set("tt:hr-trips", { ts: Date.now(), body: await r.text() });
+  } catch (e) {
+    console.log("tabella croata non letta:", e.message);
+  }
   globalThis.caches = { default: { match: async () => void 0, put: async () => {
   } } };
   let ukAt = 0;
