@@ -4,6 +4,8 @@
 // riferimento, se cambia va ricopiata là. Una sola apertura di pagina per giro (~70 richieste al sito): non metterla in un ciclo.
 // Dal 23.11.2026 parte ogni MEZZ'ORA e manda anche lo storico treno per treno (TB.stats.trains(), PUT /api/live/trains, compresso con gzip, in parti
 // sotto ~5 MB di JSON): il campione delle statistiche resta orario (il sito scarta quelli a meno di 40 minuti, risposta «skipped»).
+// Dal 9.12.2026 legge l'istantanea d'Europa (niente «live=1»): ~5 richieste al sito invece di ~90 (limite di 100'000 al giorno); i numeri
+// coincidono col modo classico entro ~1 % (età dei dati: al massimo ~15 minuti). STATS_PATH='/stats?l=en&live=1' per il modo classico.
 // Uso: SOCIAL_CRON_KEY=… node tools/stats_sample.js      (DRY=1: stampa il campione senza mandarlo)
 const { chromium } = require('playwright');
 const zlib = require('zlib');
@@ -12,7 +14,7 @@ const SITE = process.env.SITE || 'https://railpulse.ch';
   const b = await chromium.launch();
   try {
     const p = await (await b.newContext({ viewport: { width: 1100, height: 800 }, serviceWorkers: 'block', userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 railpulse-stats-sample' })).newPage();
-    await p.goto(SITE + '/stats?l=en&live=1', { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await p.goto(SITE + (process.env.STATS_PATH || '/stats?l=en'), { waitUntil: 'domcontentloaded', timeout: 60000 });
     await p.waitForFunction(() => window.TB && TB.stats && TB.stats.get() && TB.stats.get().n > 300 && TB.stats.get().done >= TB.stats.get().all, null, { timeout: 180000 });
     await p.waitForTimeout(12000);   // gli ultimi paesi finiscono di togliere i doppioni ai confini
     const { s, tr } = await p.evaluate(() => { TB.stats.render(); return { s: TB.stats.sample(), tr: TB.stats.trains() }; });

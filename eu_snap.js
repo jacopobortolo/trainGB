@@ -45,7 +45,7 @@ function bands(full) {
 // senza dato prendono il ritardo che avevano nell'istantanea di prima (quello della prossima fermata, messo su tutte le fermate; niente posizione comunicata);
 // se mancano del tutto si riprende il paese di prima, senza i treni arrivati. Al massimo KEEP_N giri di fila (campo «kept» del paese) e solo se
 // l'istantanea di prima ha meno di KEEP_AGE: poi il paese torna com'è uscito. Il file leggero di quei paesi si rifà dal completo (lightOf).
-const KEEP_N = 2, KEEP_AGE = 14 * 60000, AHEAD = 1500;
+const KEEP_N = 2, KEEP_AGE = 20 * 60000, AHEAD = 2100;   // dal 9.12.2026 un giro ogni ~12 minuti (limite di 100'000 richieste al giorno): età e finestra più larghe
 const nextDelay = (t, T) => {   // ritardo (s) alla prossima fermata, come lo usa la mappa; null se senza dato
   if (t[5] & 1) return null;
   const b = t[7], s = t[8], m = s.length / 3; let i = 1; while (i < m - 1 && b + s[3 * i + 1] + s[3 * i + 2] <= T) i++;

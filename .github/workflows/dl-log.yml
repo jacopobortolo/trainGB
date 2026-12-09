@@ -29,7 +29,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
-      - run: npm i --no-save playwright@1.49.1 && npx playwright install --with-deps chromium
-      - run: node eu_snap.js
+      # Since 9.12.2026 only every other round (~12 minutes): one page load costs ~100 requests to the site, and the free plan allows 100,000 a day.
+      # If the published snapshot is younger than 9 minutes this round is skipped (one small request instead of a page load).
+      - id: age
+        run: |
+          ts=$(curl -s -D - -o /dev/null -A railpulse-eu-snap "https://railpulse.ch/api/live/eu/l?x=$(date +%s)" | awk -F': ' 'tolower($1)=="x-ts"{print $2+0}')
+          age=$(( ( $(date +%s%3N) - ${ts:-0} ) / 1000 ))
+          echo "snapshot age: ${age}s"
+          if [ "${ts:-0}" -gt 0 ] && [ "$age" -lt 540 ]; then echo "skip=1" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.age.outputs.skip != '1'
+        run: npm i --no-save playwright@1.49.1 && npx playwright install --with-deps chromium
+      - if: steps.age.outputs.skip != '1'
+        run: node eu_snap.js
         env:
           SOCIAL_CRON_KEY: ${{ secrets.SOCIAL_CRON_KEY }}
