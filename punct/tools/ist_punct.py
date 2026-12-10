@@ -177,7 +177,7 @@ for (op, ln, a, b, s), v in A.items():
     for i in range(5): o[i] += v[i]
 ops = sorted(([o, v[0], pc(v[1], v[0]), pc(v[2], v[0])] for o, v in OPS.items() if v[0] >= 100000 and v[0] / v[4] >= .8), key=lambda r: r[2])
 cal = sorted([iso(d), pc(v[1], v[0])] for d, v in dd.items())
-hist = {k: v for k, v in HG.items()} if HG else None
+hist = {k: v for k, v in HG.items()} if HG and sum(sum(v) for v in HG.values()) >= .99 * T[0] else None   # solo se copre tutto l'anno: i riassunti prima del 2026 non hanno la distribuzione
 out = dict(y=Y, frm=min(iso(d) for d in days), to=max(iso(d) for d in days), days=len(days), n=T[0], sched=T[4], runs=sum(v[0] for v in R.values()),
            p3=pc(T[1], T[0]), p5=pc(T[2], T[0]), avg=round(T[3] / T[0]), wk=[pc(wd[0][1], wd[0][0]), pc(wd[1][1], wd[1][0])],
            months=[[m, pc(v[1], v[0])] for m, v in sorted(mm.items())], hours=[[h, pc(v[1], v[0])] for h, v in sorted(hh.items()) if v[0] > 200000],
