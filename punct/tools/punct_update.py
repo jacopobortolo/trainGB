@@ -141,7 +141,8 @@ def main():
     if not now: print(cc, 'la fonte non ha ancora il %02d.%d: i numeri restano quelli di prima' % (t[1], t[0]), flush=True)
     if now and not was and not dry and os.environ.get('GITHUB_OUTPUT'):
         open(os.environ['GITHUB_OUTPUT'], 'a').write('changed=1\n')   # prima del caricamento: se un controllo lo ferma il riassunto resta
-    run('punct_push.py', cc, str(Y), *(['--dry'] if dry else []))
+    # PUSH_FORCE=1 (ingresso push_force del lavoro, solo a mano): salta i confronti con i numeri online, dopo una correzione voluta agli anni passati
+    run('punct_push.py', cc, str(Y), *(['--dry'] if dry else []), *(['--force'] if os.environ.get('PUSH_FORCE') == '1' else []))
 
 
 if __name__ == '__main__':

@@ -17,6 +17,9 @@ on:
       dry:
         description: '1 = non carica niente sul sito'
         default: ''
+      push_force:
+        description: '1 = carica anche se i confronti con i numeri online lo fermerebbero (correzione voluta)'
+        default: ''
       drop:
         description: '1 = prova: toglie il riassunto dell''ultimo mese e lo rifà (solo con dry=1)'
         default: ''
@@ -68,6 +71,7 @@ jobs:
         env:
           SOCIAL_CRON_KEY: ${{ secrets.SOCIAL_CRON_KEY }}
           BQ_KEY_JSON: ${{ secrets.BQ_KEY_JSON }}
+          PUSH_FORCE: ${{ github.event.inputs.push_force }}
         run: |
           if [ -n "$BQ_KEY_JSON" ]; then printf '%s' "$BQ_KEY_JSON" > "$RUNNER_TEMP/bq.json"; export BQ_KEY="$RUNNER_TEMP/bq.json"; fi
           A=""; [ "${{ github.event.inputs.force }}" = "1" ] && A="$A --force"; [ "${{ github.event.inputs.dry }}" = "1" ] && A="$A --dry"; [ "${{ github.event.inputs.drop }}" = "1" ] && A="$A --drop"
