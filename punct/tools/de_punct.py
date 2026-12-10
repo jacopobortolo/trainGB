@@ -162,19 +162,46 @@ def main():
     if '-j' in sys.argv: a = [x for x in a if x != str(J)]
     src = a[0]; Y = int(a[1]) if len(a) > 1 else 2026
     ST = stada(src)
-    ks = files(Y)
-    with Pool(J) as p: outs = dict(zip(ks, p.map(cube, [(src, k) for k in ks])))
+    if Y < 2026 and os.path.exists(os.path.join(src, 'bv-names.json')):   # stazioni non di DB (assenti da StaDa): nomi da tools/de_bv_lines.py --names
+        for k, v in json.load(open(os.path.join(src, 'bv-names.json'), encoding='utf-8')).items(): ST.setdefault(k, v)
+    PASTY = Y < 2026   # anni passati: riassunti mensili di tools/de_bv_lines.py (archivio Bahn-Vorhersage, ODbL), niente da scaricare
+    if PASTY:
+        outs = {os.path.basename(f)[1:7]: f for f in sorted(glob.glob(os.path.join(src, 'bv-cube', 'l%d??.pkl' % Y)))}; ks = sorted(outs)
+    else:
+        ks = files(Y)
+        with Pool(J) as p: outs = dict(zip(ks, p.map(cube, [(src, k) for k in ks])))
     cur = [k for k in ks if outs.get(k)]
     if not cur: sys.exit('nessun mese per il ' + str(Y))
     A, S, D, Hh, LH, R, SEQ, TY, KK = {}, {}, {}, {}, {}, {}, {}, {}, {}; sched = canc = 0
     for k in cur:
         q = pickle.load(open(outs[k], 'rb'))
+        if PASTY:   # in questo archivio la stessa linea compare come «S 1» e «S1»: una sola etichetta
+            nl = lambda lab: re.sub(r'^([A-Za-z]+) (\d)', r'\1\2', lab)
+            for name, w in (('A', 4), ('SEQ', 2), ('LH', 2)):
+                z = {}
+                for kk, v in q[name].items():
+                    if kk[0] is None: continue
+                    k2 = (nl(kk[0]),) + kk[1:]; x = z.get(k2)
+                    if x is None: z[k2] = list(v)
+                    else:
+                        for i2 in range(w): x[i2] += v[i2]
+                q[name] = z
+            z = {}
+            for kk, v in q['R'].items():
+                if kk[0] is not None: k2 = (nl(kk[0]), kk[1]); z[k2] = z.get(k2, 0) + v
+            q['R'] = z; z = {}
+            for kk, v in q['TY'].items():
+                if kk[0] is not None: z.setdefault((nl(kk[0]), kk[1]), collections.Counter()).update({c: n for c, n in v.items() if c})
+            q['TY'] = z
         add(A, q['A'], 4); add(S, q['S'], 4); add(D, q['D'], 2); add(Hh, q['H'], 2); add(LH, q['LH'], 2); add(SEQ, q['SEQ'], 2)
         for kk, v in q['R'].items(): R[kk] = R.get(kk, 0) + v
         for kk, v in q['TY'].items():
             c = TY.setdefault(kk, collections.Counter()); c.update(v)
         sched += q['sched']; canc += q['canc']
         for kk, v in q['K'].items(): x = KK.setdefault(kk, [0, 0]); x[0] += v[0]; x[1] += v[1]
+    if PASTY:   # solo i giorni dell'anno (i file sono per giorno UTC)
+        e0 = dt.date(1970, 1, 1); D = {k: v for k, v in D.items() if (e0 + dt.timedelta(days=k)).year == Y}
+        md = sorted(v[0] for v in D.values())[len(D) // 2]; D = {k: v for k, v in D.items() if v[0] >= 0.2 * md}   # via l'ora di bordo dei giorni lasciati fuori (file per giorno UTC, giorni locali)
     pc = lambda a, b: round(100 * a / b, 1) if b else None
     nm = lambda st: (ST.get(st) or [st])[0]
     T = [sum(v[i] for v in S.values()) for i in range(4)]
@@ -253,7 +280,7 @@ def main():
     for f in sorted(glob.glob(os.path.join(src, 'bv-cube', 'bv*.pkl'))):
         q = pickle.load(open(f, 'rb'))
         if q['y'] < Y: BV[q['y']] = q
-    full = [y for y in sorted(BV) if BV[y]['days'] >= 330]   # qualche giorno manca nell'archivio (2022: 353, 2023: 337)
+    full = [y for y in sorted(BV) if BV[y]['days'] >= 320]   # giorni buoni (tolti quelli mancanti o raccolti male, vedi tools/de_bv_lines.py): 2022 348, 2023 327, 2024 348, 2025 338
     YS = {y: BV[y]['S'] for y in full}; YS[Y] = {int(k): v for k, v in S.items()}
     yy = full + [Y]
     panel = [s for s in YS[Y] if all(YS[y].get(s, (0,))[0] >= 2000 for y in yy)] if full else []
@@ -271,13 +298,14 @@ def main():
     out = dict(cc='de', y=Y, frm=iso(days[0]), to=iso(days[-1]), days=len(days), n=T[0], sched=sched - canc, runs=sum(R.values()),
                p3=pc(T[1], T[0]), p5=pc(T[2], T[0]), avg=round(60 * T[3] / T[0]), wk=[pc(wd[0][1], wd[0][0]), pc(wd[1][1], wd[1][0])],
                canc=pc(canc, sched), months=months, hours=[[h, pc(v[1], v[0])] for h, v in sorted(hh.items()) if v[0] > T[0] / 200],
-               worst=dl[:10], best=dl[-5:][::-1], cal=cal, ops=[], hist=None, lines=lines, stations=stns,
+               worst=dl[:10], best=dl[-5:][::-1], cal=cal, ops=[], hist=None, lines=lines, stations=stns, k6=[pc(KK[True][1], KK[True][0]), pc(KK[False][1], KK[False][0])], src='bv' if PASTY else 'piebro',
                yy=yy, years=years, panel=len(panel), monthly=monthly + [[Y * 100 + m, p] for m, p in months])
-    HEAD = "// Generato da tools/de_punct.py dall'archivio di piebro (deutsche-bahn-data, CC BY 4.0, non ufficiale, dall'API Timetables di DB): non modificare a mano.\n"
+    BVS = 'Source: parsed train delays of Bahn-Vorhersage (Mobilithek, Open Database License; credits: Bahn-Vorhersage, Deutsche Bahn, Trainline, DELFI), unofficial, collected from Deutsche Bahn data. This table is offered under the ODbL. Analysis: RailPulse, https://railpulse.ch/punctuality-de-%d' % Y
+    HEAD = "// Generato da tools/de_punct.py dai riassunti di tools/de_bv_lines.py (archivio Bahn-Vorhersage, Mobilithek, ODbL; crediti: Bahn-Vorhersage, Deutsche Bahn, Trainline, DELFI; questi numeri sono offerti con ODbL): non modificare a mano.\n" if PASTY else "// Generato da tools/de_punct.py dall'archivio di piebro (deutsche-bahn-data, CC BY 4.0, non ufficiale, dall'API Timetables di DB): non modificare a mano.\n"
     w = lambda rel, txt: open(os.path.join(ROOT, rel), 'w', encoding='utf-8', newline='\n').write(txt)
     w('js/punct-de-%d.js' % Y, HEAD + 'window.TB_PUNCT = ' + json.dumps(out, ensure_ascii=False, separators=(',', ':')) + ';\n')
     w('js/punct-de-%d-stops.js' % Y, HEAD + 'window.TB_PUNCT_STOPS = ' + json.dumps(lstops, ensure_ascii=False, separators=(',', ':')) + ';\n')
-    SRC = 'Source: deutsche-bahn-data by piebro (CC BY 4.0, unofficial, collected from the Deutsche Bahn Timetables API). Analysis: RailPulse, https://railpulse.ch/punctuality-de-%d' % Y
+    SRC = BVS if PASTY else 'Source: deutsche-bahn-data by piebro (CC BY 4.0, unofficial, collected from the Deutsche Bahn Timetables API). Analysis: RailPulse, https://railpulse.ch/punctuality-de-%d' % Y
 
     def wcsv(name, head, rows, src=None):
         with open(os.path.join(ROOT, 'data', 'german-train-punctuality-%d-%s.csv' % (Y, name)), 'w', encoding='utf-8', newline='') as f:
@@ -290,7 +318,7 @@ def main():
          [[lines[i][1], lines[i][2], lines[i][3], d[0], k + 1] + s for i, ds in enumerate(lstops) for d in ds[0] for k, s in enumerate(d[2])])
     wcsv('days', ['date', 'on_time_3min_pct'], cal)
     if len(years) > 1: wcsv('years', ['year', 'on_time_3min_pct_fixed_stations', 'arrivals_fixed_stations', 'on_time_3min_pct_all'], [[y[0], y[1], y[2], y[4]] for y in years],
-                                 'Source: %d from deutsche-bahn-data by piebro (CC BY 4.0); earlier years from the parsed train delays of Bahn-Vorhersage (Open Database License, credits: Bahn-Vorhersage, Deutsche Bahn, Trainline, DELFI). This table is offered under the ODbL. Analysis: RailPulse, https://railpulse.ch/punctuality-de-%d' % (Y, Y))
+                                 BVS if PASTY else 'Source: %d from deutsche-bahn-data by piebro (CC BY 4.0); earlier years from the parsed train delays of Bahn-Vorhersage (Open Database License, credits: Bahn-Vorhersage, Deutsche Bahn, Trainline, DELFI). This table is offered under the ODbL. Analysis: RailPulse, https://railpulse.ch/punctuality-de-%d' % (Y, Y))
     print('arrivi', T[0], 'su', sched, 'soppressi', canc, out['canc'], '% | p3', out['p3'], 'p5', out['p5'], 'ritardo medio s', out['avg'], '| linee', len(lines), 'stazioni', len(stns))
     print('controllo DB (entro 5:59): lunga percorrenza', pc(KK[True][1], KK[True][0]), 'regionali', pc(KK[False][1], KK[False][0]))
     print('feriali/fine settimana', out['wk'], 'mesi', months)
