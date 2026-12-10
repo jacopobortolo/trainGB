@@ -18,12 +18,13 @@ LINE = re.compile(r'^(IC|S|L)\s?\d')
 # Fino al 2025 i file chiamano i treni S con una sigla interna: «L B1-2» = S1-2 (Bruxelles), «L A2-1» = S32-1 (Anversa), «L L1-1» = S41-1 (Liegi),
 # «L G2» = S52 (Gand), «L C1-2» = S61-2 (Charleroi). Dal 2026 hanno il nome S. Qui prendono il nome di oggi, così le pagine degli anni passati
 # hanno le linee S e la loro storia continua (il confronto tra anni resta protetto dal 60 % di fermate in comune).
-OLD_S = re.compile(r'^L ([ABCGL])(\d+)(-\d+)?$'); OLD_P = {'B': '', 'A': '3', 'L': '4', 'G': '5', 'C': '6'}
+OLD_LS = re.compile(r'^L S\d+(-\d+)?$'); OLD_S = re.compile(r'^L ([ABCGL])(\d+)(-\d+)?$'); OLD_P = {'B': '', 'A': '3', 'L': '4', 'G': '5', 'C': '6'}
 
 
 def relname(rel):
     m = OLD_S.match(rel)
-    return 'S%s%s%s' % (OLD_P[m.group(1)], m.group(2), m.group(3) or '') if m else rel
+    if m: return 'S%s%s%s' % (OLD_P[m.group(1)], m.group(2), m.group(3) or '')
+    return rel[2:] if OLD_LS.match(rel) else rel   # «L S63-1» (dicembre 2022 – settembre 2023) = S63-1
 BINS = 60   # istogramma: passi di 30 s da -5 a +25 minuti
 
 
