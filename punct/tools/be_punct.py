@@ -15,6 +15,15 @@ from multiprocessing import Pool
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 MON = {m: i + 1 for i, m in enumerate('JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split())}
 LINE = re.compile(r'^(IC|S|L)\s?\d')
+# Fino al 2025 i file chiamano i treni S con una sigla interna: «L B1-2» = S1-2 (Bruxelles), «L A2-1» = S32-1 (Anversa), «L L1-1» = S41-1 (Liegi),
+# «L G2» = S52 (Gand), «L C1-2» = S61-2 (Charleroi). Dal 2026 hanno il nome S. Qui prendono il nome di oggi, così le pagine degli anni passati
+# hanno le linee S e la loro storia continua (il confronto tra anni resta protetto dal 60 % di fermate in comune).
+OLD_S = re.compile(r'^L ([ABCGL])(\d+)(-\d+)?$'); OLD_P = {'B': '', 'A': '3', 'L': '4', 'G': '5', 'C': '6'}
+
+
+def relname(rel):
+    m = OLD_S.match(rel)
+    return 'S%s%s%s' % (OLD_P[m.group(1)], m.group(2), m.group(3) or '') if m else rel
 BINS = 60   # istogramma: passi di 30 s da -5 a +25 minuti
 
 
@@ -42,7 +51,7 @@ def month(path):
         col = 'OP1_COD' if 'OP1_COD' in F else 'THOP1_COD' if 'THOP1_COD' in F else None
         for r in rd:
             key = (r['DATDEP'], r['TRAIN_NO'])
-            rel = r['RELATION']; di = r['RELATION_DIRECTION']
+            rel = relname(r['RELATION']); di = r['RELATION_DIRECTION']
             if key != prev:
                 prev = key; idx = 0
                 if rel and di: R[(rel, di)] += 1
