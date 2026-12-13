@@ -35,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cc: [ch, be, fi, nl, de, it, 'no', cz, ie]
+        cc: [ch, be, fi, nl, de, it, 'no', cz, ie, at]
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:

@@ -1,6 +1,6 @@
 """Aggiornamento di una pagina di puntualità (lavoro su GitHub, repository pubblico trainGB, workflow punct.yml; anche a mano in locale).
 
-  python tools/punct_update.py <ch|be|fi|nl|de|it|no|cz|ie> <cartella dei riassunti> [anno] [--force] [--dry]
+  python tools/punct_update.py <ch|be|fi|nl|de|it|no|cz|ie|at> <cartella dei riassunti> [anno] [--force] [--dry]
 
 1. Guarda fino a che mese arriva la pagina ONLINE: se è già all'ultimo mese intero non fa niente (esce 0, «niente di nuovo»).
 2. Altrimenti lancia lo script del paese, che scarica solo i mesi che mancano e riscrive js/punct-…js e data/…csv.
@@ -19,6 +19,8 @@ Cartella dei riassunti (una per paese, tenuta come file della «release» punct-
   cz  cube/ + stops.csv (i giorni grezzi di RtView si scaricano solo per i mesi nuovi, uno ogni 5 s come chiesto dall'autore, e sul lavoro si cancellano dopo il riassunto)
   ie  cube/ + stations.xml + codes-<anno>.json (i giorni di Irish Rail si scaricano solo per i mesi nuovi, ~8 richieste al secondo, ~75 minuti
       per un mese, e sul lavoro si cancellano dopo il riassunto; l'orario GTFS attuale, per i codici dei treni, si riscarica ogni volta)
+  at  cube/c<AAAAMM>.pkl VUOTI (solo segni «mese fatto», scritti da at_punct.py: l'Austria rilegge ogni volta l'intero file
+      di ÖBB, 50 MB, e l'orario GTFS dell'anno, 173 MB, che sul lavoro si cancellano dopo)
   no  q-years-<anno>.json (MAI rifatto: ~100 GB di BigQuery), q-cur/q-ycur dell'ultimo mese, quays.csv, ends-<anno>.csv, se-outline.json
 La Norvegia ha bisogno della chiave BigQuery (variabile BQ_KEY = percorso del file): senza, si salta senza errore."""
 import calendar, datetime as dt, glob, os, shutil, subprocess, sys, urllib.request
@@ -109,6 +111,13 @@ def country(cc, src, Y, m):
             run('ie_punct.py', src, y, '-j', '2')
         finally:   # i giorni grezzi non vanno nel file dei riassunti
             if os.environ.get('GITHUB_ACTIONS'): shutil.rmtree(os.path.join(src, 'days'), ignore_errors=True)
+    elif cc == 'at':
+        try:
+            run('at_punct.py', src, y, '--fetch')
+        finally:   # i file scaricati (corse, orario GTFS, GeoNetz) non vanno nel file dei riassunti: restano solo i segni dei mesi
+            if os.environ.get('GITHUB_ACTIONS'):
+                shutil.rmtree(os.path.join(src, 'src'), ignore_errors=True)
+                if os.path.exists(os.path.join(src, 'mmtis_zugfahrten.zip')): os.remove(os.path.join(src, 'mmtis_zugfahrten.zip'))
     elif cc == 'cz':
         try:
             run('cz_punct.py', src, y, '-j', '2')
@@ -118,7 +127,7 @@ def country(cc, src, Y, m):
 
 def main():
     a = [x for x in sys.argv[1:] if not x.startswith('-')]
-    if len(a) < 2 or a[0] not in ('ch', 'be', 'fi', 'nl', 'de', 'it', 'no', 'cz', 'ie'): sys.exit(__doc__)
+    if len(a) < 2 or a[0] not in ('ch', 'be', 'fi', 'nl', 'de', 'it', 'no', 'cz', 'ie', 'at'): sys.exit(__doc__)
     cc, src = a[0], a[1]; Y = int(a[2]) if len(a) > 2 else 2026
     force, dry, drop = '--force' in sys.argv, '--dry' in sys.argv, '--drop' in sys.argv
     if drop and not dry: sys.exit('--drop solo con --dry')

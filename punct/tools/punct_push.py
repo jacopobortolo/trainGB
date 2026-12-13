@@ -19,7 +19,7 @@ import calendar, datetime as dt, glob, hashlib, json, os, sys, urllib.request
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 SITE = os.environ.get('SITE', 'https://railpulse.ch')
-ADJ = {'ch': 'swiss', 'be': 'belgian', 'fi': 'finnish', 'nl': 'dutch', 'de': 'german', 'it': 'italian', 'no': 'norwegian', 'ie': 'irish', 'cz': 'czech'}
+ADJ = {'ch': 'swiss', 'be': 'belgian', 'fi': 'finnish', 'nl': 'dutch', 'de': 'german', 'it': 'italian', 'no': 'norwegian', 'ie': 'irish', 'cz': 'czech', 'at': 'austrian'}
 UA = 'railpulse-punct'
 
 
