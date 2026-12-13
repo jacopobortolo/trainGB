@@ -56,7 +56,7 @@ def main():
         gone = cx is not None and (cx.text or '').strip().lower() == 'true'   # corsa soppressa
         el_ref = rf.text if rf is not None else ''
         if gone:   # una corsa soppressa arriva senza fermate: si riconosce dal numero del treno
-            mg = re.search(r'_v_\d+-(\d+)-', el_ref or '')
+            mg = re.search(r'_[a-z]_\d+-(\d+)-', el_ref or '')
             el.clear()
             if mg and 'it:' + mg.group(1) in nums:
                 d['it:' + mg.group(1)] = [None, None, None, 'C']; hit += 1
@@ -77,7 +77,7 @@ def main():
         minute = int(dt.datetime.fromisoformat(t0).timestamp()) // 60
         # 1) numero del treno: sta nel DatedVehicleJourneyRef («…_v_1-4399-5307-…» = treno 4399): abbina tutte le corse; 2) ripiego: minuto di partenza + destinazione
         ref = el_ref
-        m = re.search(r'_v_\d+-(\d+)-', ref or '')
+        m = re.search(r'_[a-z]_\d+-(\d+)-', ref or '')   # dal 13.12.2026 anche «_p_1-12763-…»
         code = 'it:' + m.group(1) if m and 'it:' + m.group(1) in nums else None
         for k in ((minute, minute - 1, minute + 1) if not code else ()):
             c = by_dest.get((k, norm(tx(l, 'StopPointName'))))
@@ -104,6 +104,11 @@ def main():
         if delay is not None and not -60 <= delay <= 360:
             delay = None
         d[code] = [delay, None, None, 'R']
+    try:   # dal 13.12.2026 il SIRI di BusOne ha solo una parte delle corse (78 contro 386 nel loro GTFS-Realtime): le altre da li
+        n_g, h_g = trenitalia_rt(d, nums, deps)
+        print('Trenitalia GTFS-RT: corse nel feed', n_g, 'aggiunte', h_g)
+    except Exception as e:
+        print('Trenitalia GTFS-RT: errore', e)
     try:
         n_it, h_it = italo(d, nums, deps)
         print('Italo: corse nel feed', n_it, 'abbinate', h_it)
@@ -119,6 +124,49 @@ def main():
         print('PUT it-rt', r.status_code, len(body) // 1000, 'kB')
     elif not key:
         print('(non caricato: manca SOCIAL_CRON_KEY)')
+
+
+def trenitalia_rt(d, nums, deps=None, feed=None, now=None):
+    """Ritardi di Trenitalia dal GTFS-Realtime di BusOne (https://proxy.busone.app/trenitalia/gtfs-rt/trip-updates.json, stesse corse e stesso
+    numero del treno del SIRI: «…_p_1-12763-…»). Aggiunge a d SOLO i treni che il SIRI non ha dato. Controlli: il giorno della corsa deve essere
+    quello di una nostra corsa con quel numero; stessa ora a tutte le fermate = segnaposto, senza dato; ritardo della prossima fermata, tra -60 e
+    360 minuti. Ritorna (corse nel feed, aggiunte). feed e now servono solo alle prove."""
+    if feed is None:
+        r = requests.get('https://proxy.busone.app/trenitalia/gtfs-rt/trip-updates.json', timeout=90, headers=BUSONE)
+        r.raise_for_status()
+        feed = r.json()
+    g = lambda o, *ks: next((o[k] for k in ks if o.get(k) is not None), None)
+    now, n, hit = (dt.datetime.now().timestamp() if now is None else now), 0, 0
+    for e in feed.get('entity', []):
+        tu = g(e, 'tripUpdate', 'trip_update') or {}
+        tr = tu.get('trip') or {}
+        tid = g(tr, 'tripId', 'trip_id') or ''
+        n += 1
+        m = re.search(r'_[a-z]_\d+-(\d+)-', tid)
+        code = 'it:' + m.group(1) if m else None
+        if not code or code not in nums or code in d:
+            continue
+        sd = g(tr, 'startDate', 'start_date') or ''
+        if deps is not None and re.match(r'^\d{8}$', sd) and not any(dt.datetime.fromtimestamp(x, TZ).strftime('%Y%m%d') == sd for x in deps.get(code, [])):
+            continue   # corsa di un altro giorno
+        if g(tr, 'scheduleRelationship', 'schedule_relationship') in ('CANCELED', 'CANCELLED', 3):
+            d[code] = [None, None, None, 'C']; hit += 1
+            continue
+        stu = g(tu, 'stopTimeUpdate', 'stop_time_update') or []
+        evs = [ev for s in stu for ev in (s.get('departure') or {}, s.get('arrival') or {}) if ev.get('time')]
+        if len(stu) >= 2 and len({int(ev['time']) for ev in evs}) == 1:
+            continue   # segnaposto: stessa ora a tutte le fermate
+        delay = None
+        for s in stu:   # prossima fermata: la prima con l'ora prevista non ancora passata; altrimenti l'ultima
+            ev = s.get('departure') or s.get('arrival') or {}
+            if ev.get('delay') is None:
+                continue
+            delay = round(ev['delay'] / 60)
+            if int(ev.get('time') or 0) >= now:
+                break
+        if delay is not None and -60 <= delay <= 360:
+            d[code] = [delay, None, None, 'R']; hit += 1
+    return n, hit
 
 
 def italo(d, nums, deps=None, feed=None, now=None):

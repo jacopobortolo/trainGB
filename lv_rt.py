@@ -10,7 +10,7 @@ E il server di un volontario: una richiesta per giro, solo quando qualcuno guard
 Gira nel repository pubblico trainGB (workflow lv-rt.yml): se questo file cambia, copiarlo la.
 Uso: SOCIAL_CRON_KEY=... python lv_rt.py      (senza chiave stampa soltanto)
 """
-import gzip, json, os, struct, time
+import gzip, json, os, re, struct, time
 import requests
 
 URL = 'https://gsvalbe.id.lv/pieturas/dati/gtfs-rt.pb'
@@ -106,7 +106,9 @@ def read(buf, now):
                         stops.append((arr, dep))
                 if not tid.startswith('pv-'):
                     continue
-                num = tid[3:]
+                num = num_of(tid)
+                if num in out and out[num][3] == 'R' and tid != 'pv-' + num:
+                    continue                      # c'e gia la corsa col codice semplice
                 if rel == 3:
                     out[num] = [None, None, None, 'C']
                     continue
@@ -139,11 +141,17 @@ def read(buf, now):
                                 else:
                                     lon = val
                 if tid.startswith('pv-') and lat and lon and 55.5 < lat < 58.2 and 20.8 < lon < 28.4:
-                    pos[tid[3:]] = (round(lat, 5), round(lon, 5))
+                    pos[num_of(tid)] = (round(lat, 5), round(lon, 5))
     for num, (lat, lon) in pos.items():
         if num in out and out[num][3] == 'R':     # la posizione solo dei treni in viaggio
             out[num][1], out[num][2] = lat, lon
     return out, feed_ts
+
+
+def num_of(tid):
+    """Numero del treno dal codice della corsa: «pv-6410», e dal 13.12.2026 (orario nuovo) anche «pv-6410-VIVIFIX-ADD»."""
+    m = re.match(r'pv-(\d+)', tid)
+    return m.group(1) if m else tid[3:]
 
 
 def main():
