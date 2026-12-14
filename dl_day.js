@@ -86,9 +86,10 @@ async function plxLoad() {
 function delayOf(cc, r, v, t, pos) {
   if (!v || v[1] === 'C') return null;
   if (GPS[cc]) return pos && typeof v[2] === 'number' && typeof v[3] === 'number' ? gpsDelay(r, v[2], v[3], t, pos) : null;
-  if ((cc === 'pl' || cc === 'cz') && v[0] == null && v[2] != null && v[3]) {
+  if ((cc === 'pl' || cc === 'cz') && v[0] == null && (v[2] != null || (cc === 'pl' && v[4] != null)) && v[3]) {
     let i = -1;
-    if (cc === 'pl') i = 4 + 3 * v[2];
+    if (cc === 'pl' && v[2] == null) { for (let j = 4; j + 2 < r.length; j += 3) if (String(r[j]) === String(v[4])) { i = j; break; } }   // WKD: fermata per stazione (worker/pl.js)
+    else if (cc === 'pl') i = 4 + 3 * v[2];
     else for (let j = 4; j + 2 < r.length; j += 3) { const s = String(r[j]), h = s.indexOf('#'); if (h >= 0 && +s.slice(h + 1) === v[2]) { i = j; break; } }
     if (i < 4 || i + 2 >= r.length) return null;
     // fermata estera: vale solo la PRIMA dopo il confine (previsione nata in Polonia); mai le lituane (ora sfasata di un'ora)
