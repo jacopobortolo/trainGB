@@ -213,6 +213,8 @@ async function frRt(request, url, env, ctx) {
     const d = {};
     for (const t of trips) {
       const o = d[short(t.id)] = [null, null, null, t.canc ? "C" : "R"];
+      const nm = /^OCE[A-Z]*?(\d+)/.exec(t.id);
+      if (nm && t.sd) d["n:" + nm[1] + "|" + t.sd] = o;
       if (!t.canc && t.delay != null && t.delay >= -3600 && t.delay <= MAX_S2) o[0] = Math.round(t.delay / 60);
     }
     let sj = {};
