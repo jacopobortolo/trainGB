@@ -558,8 +558,12 @@ async function nlRt(request, url, env, ctx) {
   }
 }
 
+// worker/wkd-stops.js
+var WKD_STOPS = { "brzoz": "Xwkd_brzoz", "gmjor": "Xwkd_gmjor", "gmokr": "Xwkd_gmokr", "gmpia": "Xwkd_gmpia", "gmrad": "Xwkd_gmrad", "kanie": "Xwkd_kanie", "kazim": "Xwkd_kazim", "komor": "Xwkd_komor", "malic": "Xwkd_malic", "micha": "Xwkd_micha", "milgr": "Xwkd_milgr", "nwwar": "Xwkd_nwwar", "opacz": "Xwkd_opacz", "otreb": "Xwkd_otreb", "plglo": "Xwkd_plglo", "plwsc": "Xwkd_plwsc", "plzac": "Xwkd_plzac", "poles": "Xwkd_poles", "prusz": "Xwkd_prusz", "regul": "Xwkd_regul", "twork": "Xwkd_twork", "walje": "33456", "wocho": "33498", "wrako": "Xwkd_wrako", "wreor": "Xwkd_wreor", "wsalo": "Xwkd_wsalo", "wsrod": "33605", "wzach": "33506" };
+
 // worker/pl.js
 var URL_TU3 = "https://mkuran.pl/gtfs/polish_trains/updates.pb";
+var URL_WKD = "https://mkuran.pl/gtfs/wkd.pb";
 var UA6 = { "User-Agent": "RailPulse/1.0 (+https://railpulse.ch; railpulse.ch@gmail.com)", "Accept-Encoding": "gzip" };
 function readPl(b, nowS) {
   const dec = new TextDecoder();
@@ -687,6 +691,131 @@ function readPl(b, nowS) {
   }
   return { ts, d: out };
 }
+function readWkd(b, nowS, map = WKD_STOPS) {
+  const dec = new TextDecoder();
+  let p = 0;
+  const varint = () => {
+    let r = 0, s = 0, x;
+    do {
+      x = b[p++];
+      r += (x & 127) * 2 ** s;
+      s += 7;
+    } while (x & 128);
+    return r;
+  };
+  const sub = () => {
+    const n = varint();
+    return p + n;
+  };
+  const skip = (wt) => {
+    if (wt === 0) {
+      while (b[p++] & 128) ;
+    } else if (wt === 2) {
+      const n = varint();
+      p += n;
+    } else if (wt === 1) p += 8;
+    else if (wt === 5) p += 4;
+    else throw new Error("wt " + wt);
+  };
+  const out = {};
+  let ts = 0;
+  while (p < b.length) {
+    const tag = varint(), f = tag >>> 3, wt = tag & 7;
+    if (f === 1 && wt === 2) {
+      const end = sub();
+      while (p < end) {
+        const t = varint();
+        if (t >>> 3 === 3 && (t & 7) === 0) ts = varint();
+        else skip(t & 7);
+      }
+      p = end;
+      continue;
+    }
+    if (f !== 2 || wt !== 2) {
+      skip(wt);
+      continue;
+    }
+    const eEnd = sub();
+    while (p < eEnd) {
+      const t = varint();
+      if (!(t >>> 3 === 3 && (t & 7) === 2)) {
+        skip(t & 7);
+        continue;
+      }
+      const uEnd = sub();
+      let id = "", canc = false;
+      const st = [];
+      while (p < uEnd) {
+        const u = varint(), uf = u >>> 3;
+        if (uf === 1 && (u & 7) === 2) {
+          const dEnd = sub();
+          while (p < dEnd) {
+            const d = varint(), df = d >>> 3;
+            if (df === 1 && (d & 7) === 2) {
+              const n = varint();
+              id = dec.decode(b.subarray(p, p + n));
+              p += n;
+            } else if (df === 4 && (d & 7) === 0) {
+              if (varint() === 3) canc = true;
+            } else skip(d & 7);
+          }
+          p = dEnd;
+        } else if (uf === 2 && (u & 7) === 2) {
+          const sEnd = sub();
+          let sid = "", ta = 0, td = 0, skp = false;
+          while (p < sEnd) {
+            const s2 = varint(), sf = s2 >>> 3;
+            if ((sf === 2 || sf === 3) && (s2 & 7) === 2) {
+              const e3 = sub();
+              while (p < e3) {
+                const e = varint();
+                if (e >>> 3 === 2 && (e & 7) === 0) {
+                  const v = varint();
+                  if (sf === 2) ta = v;
+                  else td = v;
+                } else skip(e & 7);
+              }
+              p = e3;
+            } else if (sf === 4 && (s2 & 7) === 2) {
+              const n = varint();
+              sid = dec.decode(b.subarray(p, p + n));
+              p += n;
+            } else if (sf === 5 && (s2 & 7) === 0) {
+              if (varint() === 1) skp = true;
+            } else skip(s2 & 7);
+          }
+          p = sEnd;
+          if (sid && !skp && (ta || td)) st.push([sid, ta || td]);
+        } else skip(u & 7);
+      }
+      p = uEnd;
+      if (!id) continue;
+      const k = "wkd:" + id;
+      if (canc) {
+        out[k] = [null, null, null, "C"];
+        continue;
+      }
+      let c = st.find((x) => x[1] >= nowS - 60 && map[x[0]]);
+      if (!c) {
+        for (let i = st.length - 1; i >= 0; i--) if (map[st[i][0]]) {
+          c = st[i];
+          break;
+        }
+      }
+      if (c) out[k] = [null, null, null, "R", null, c[1], map[c[0]]];
+    }
+  }
+  return { ts, d: out };
+}
+async function wkdRt() {
+  try {
+    const r = await fetch(URL_WKD, { headers: UA6, signal: AbortSignal.timeout(6e3), cf: { cacheTtl: 30, cacheEverything: true } });
+    if (!r.ok) return {};
+    return readWkd(new Uint8Array(await r.arrayBuffer()), Math.floor(Date.now() / 1e3)).d;
+  } catch (e) {
+    return {};
+  }
+}
 async function plRt(request, url, env, ctx) {
   const cache = caches.default, key = new Request(url.origin + "/api/pl/rt?v=1");
   const hit = await cache.match(key);
@@ -694,9 +823,11 @@ async function plRt(request, url, env, ctx) {
   const stale = await cache.match(new Request(url.origin + "/api/pl/rt?stale=1"));
   const head = { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*" };
   try {
+    const wk = wkdRt();
     const r = await fetch(URL_TU3, { headers: UA6, signal: AbortSignal.timeout(1e4), cf: { cacheTtl: 30, cacheEverything: true } });
     if (!r.ok) throw new Error("mkuran " + r.status);
     const { ts, d } = readPl(new Uint8Array(await r.arrayBuffer()), Math.floor(Date.now() / 1e3));
+    Object.assign(d, await wk);
     const body = JSON.stringify({ ts: Date.now(), feed: ts * 1e3, d });
     const res = new Response(body, { headers: { ...head, "Cache-Control": "public, max-age=60" } });
     ctx.waitUntil(Promise.all([cache.put(key, res.clone()), cache.put(new Request(url.origin + "/api/pl/rt?stale=1"), new Response(body, { headers: { ...head, "Cache-Control": "public, max-age=900" } }))]));
