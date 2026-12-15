@@ -185,16 +185,27 @@ function fitHist(hist, maxBytes = 1800000) {
 }
 // ---- indice per stazione (dal 15.12.2026): per ogni fermata i treni che ci passano, con la puntualità misurata proprio lì ----
 // Solo i treni che hanno circolato negli ultimi 8 giorni: dopo un cambio d'orario la chiave vecchia (partenza|ora|arrivo) smette e non deve comparire due volte.
-// Numeri a ogni fermata dalle medie mensili a[] (dal 23.11.2026); soppressi, corse e giorni della settimana dal ritardo all'arrivo f[].
-function stEntries(k, t, dn) {
+// Numeri a ogni fermata (corse misurate, entro 5 min, minuti, soppresse) dalle STESSE corse che la pagina del treno mostra nei riquadri «all'arrivo a …»
+// (stopDays: memoria lunga hist, o le corse recenti r; dal 15.12.2026, prima dalle medie mensili a[], che contavano anche corse senza riquadro);
+// corse e giorni della settimana dal ritardo all'arrivo f[].
+// Uguale a showAt di js/train.js: per ogni giorno il valore alla fermata; dal primo giorno misurato i giorni soppressi di f[] (-999)
+function stopDays(t, runsArr, id) {
+  const days = new Map();
+  for (const q of runsArr) { const i = (q[2] || t.ids).indexOf(id); const v = i < 0 ? null : q[1][i]; if (v != null) days.set(q[0], v); }
+  if (days.size) { const first = Math.min(...days.keys()); (t.f || []).forEach((v, i) => { if (v === -999 && t.d0 + i >= first) days.set(t.d0 + i, -999); }); }
+  return days;
+}
+function stEntries(k, t, dn, runsArr) {
   let recent = false;
   for (let i = Math.max(0, dn - 7 - t.d0); i < t.f.length; i++) if (t.f[i] != null) { recent = true; break; }
   if (!recent || !t.ids || t.ids.length < 2) return [];
-  let runs = 0, canc = 0, mask = 0, last = 0, first = 0;
-  t.f.forEach((v, i) => { if (v == null) return; runs++; last = t.d0 + i; if (!first) first = t.d0 + i; if (v === -999) canc++; if (t.d0 + i > dn - 35) mask |= 1 << new Date((t.d0 + i) * 86400000).getUTCDay(); });
+  let runs = 0, mask = 0, last = 0, first = 0;
+  t.f.forEach((v, i) => { if (v == null) return; runs++; last = t.d0 + i; if (!first) first = t.d0 + i; if (t.d0 + i > dn - 35) mask |= 1 << new Date((t.d0 + i) * 86400000).getUTCDay(); });
+  const R = runsArr || t.r || [];
   return t.ids.map((id, j) => {
-    let n = 0, sum = 0, o5 = 0; for (const m of (t.a || {})[id] || []) { sum += m[1]; n += m[2]; o5 += m[4]; }
-    return [id, [k, t.n, j, (t.td || [])[j] || t.tm[j], t.tm[j], n, n - o5, Math.round(sum), canc, runs, mask, last, first]];
+    let n = 0, ok = 0, sum = 0, canc = 0;
+    for (const v of stopDays(t, R, id).values()) { if (v === -999) { canc++; continue; } n++; if (v <= 5) ok++; sum += Math.max(0, v); }
+    return [id, [k, t.n, j, (t.td || [])[j] || t.tm[j], t.tm[j], n, ok, Math.round(sum), canc, runs, mask, last, first]];
   });
 }
 // secchi di un paese: entries = [[fermata, voce], …]; B scelto perché un secchio resti sotto ~400 kB di JSON (il browser ne scarica due).
@@ -380,7 +391,7 @@ async function main() {
     await pool(4, Array.from({ length: TRN_N[cc] }, (_, i) => i), async (sh) => {   // 4 fette alla volta (prima una: 9 minuti per tutto il giro)
       try {
         const name = cc + '/' + sh;
-        const [shard0, hist0] = readAll ? await Promise.all([readShard(name), idxOnly ? null : readShard('h' + name)]) : [null, null];
+        const [shard0, hist0] = readAll ? await Promise.all([readShard(name), readShard('h' + name)]) : [null, null];
         const shard = shard0 || { v: 1, cc, days: [], t: {} }, hist = hist0 || { v: 1, cc, t: {} };
         const changed = list ? merge(shard, by.get(sh) || [], day, final, redo, hist) : false;
         for (const [k, t] of Object.entries(shard.t)) {
@@ -395,7 +406,7 @@ async function main() {
             const m28 = []; for (let i = Math.max(0, dn - 27 - t.d0); i < t.f.length; i++) { const v = t.f[i]; if (v != null && v !== -999) m28.push(Math.max(0, v)); }
             if (m28.length >= 3) means.push(m28.reduce((a, v) => a + v, 0) / m28.length);
           }
-          { const e = stEntries(k, t, stDn); if (e.length) { for (const q of e) stE.push(q); stTr.push(t); } }   // indice per stazione
+          { const e = stEntries(k, t, stDn, (hist.t && hist.t[k]) || t.r); if (e.length) { for (const q of e) stE.push(q); stTr.push(t); } }   // indice per stazione
           const num = trnNum(t.n); if (num == null) continue; ntr++;
           (index[trnBucket(num)] || (index[trnBucket(num)] = [])).push([cc, k, t.n, t.nm[0], t.nm[t.nm.length - 1], t.tm[0], num]);
         }
