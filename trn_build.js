@@ -10,7 +10,7 @@
 //             r: [[giorno, [ritardo per fermata], ids se diverse], …] (14 giorni) }
 // Memoria lunga (dal 15.12.2026): trn/h<paese>/<fetta> = { v: 1, cc, t: { chiave: [come r, ma 180 giorni] } }, a parte perché /train non la scarichi
 // (la pagina la legge solo per «ritardo a una fermata», ?at=). Indice per stazione: trn/s<paese>/<secchio> = { v: 1, cc, day, B, st: { fermata: [voce, …] } },
-// voce = [chiave, nome, posizione della fermata, HHMM partenza, HHMM arrivo, misurati, entro 5 min, somma dei ritardi, soppressi, corse, giorni della settimana (bit 0 = domenica), ultimo giorno];
+// voce = [chiave, nome, posizione della fermata, HHMM partenza, HHMM arrivo, misurati, entro 5 min, somma dei ritardi, soppressi, corse, giorni della settimana (bit 0 = domenica), ultimo giorno, primo giorno];
 // elenco dei nomi trn/n/0 = { v: 1, day, c: { paese: { B, s: [[nome, [fermate], treni], …] } } } (ricerca «da A a B» su /train).
 // Chiave del treno = js/trn.js (fermata di partenza | HHMM locale | fermata d'arrivo). Indice di ricerca i:<00..99> = [[paese, chiave, nome, da, a, HHMM, numero], …].
 // Una copia identica sta nel repository pubblico trainGB (workflow dl-day.yml, dopo dl_day.js): se cambia, ricopiarla insieme a dl_day.js.
@@ -190,17 +190,19 @@ function stEntries(k, t, dn) {
   let recent = false;
   for (let i = Math.max(0, dn - 7 - t.d0); i < t.f.length; i++) if (t.f[i] != null) { recent = true; break; }
   if (!recent || !t.ids || t.ids.length < 2) return [];
-  let runs = 0, canc = 0, mask = 0, last = 0;
-  t.f.forEach((v, i) => { if (v == null) return; runs++; last = t.d0 + i; if (v === -999) canc++; if (t.d0 + i > dn - 35) mask |= 1 << new Date((t.d0 + i) * 86400000).getUTCDay(); });
+  let runs = 0, canc = 0, mask = 0, last = 0, first = 0;
+  t.f.forEach((v, i) => { if (v == null) return; runs++; last = t.d0 + i; if (!first) first = t.d0 + i; if (v === -999) canc++; if (t.d0 + i > dn - 35) mask |= 1 << new Date((t.d0 + i) * 86400000).getUTCDay(); });
   return t.ids.map((id, j) => {
     let n = 0, sum = 0, o5 = 0; for (const m of (t.a || {})[id] || []) { sum += m[1]; n += m[2]; o5 += m[4]; }
-    return [id, [k, t.n, j, (t.td || [])[j] || t.tm[j], t.tm[j], n, n - o5, Math.round(sum), canc, runs, mask, last]];
+    return [id, [k, t.n, j, (t.td || [])[j] || t.tm[j], t.tm[j], n, n - o5, Math.round(sum), canc, runs, mask, last, first]];
   });
 }
-// secchi di un paese: entries = [[fermata, voce], …]; B scelto perché un secchio resti sotto ~400 kB di JSON (il browser ne scarica due)
-function stIndex(cc, entries, day) {
+// secchi di un paese: entries = [[fermata, voce], …]; B scelto perché un secchio resti sotto ~400 kB di JSON (il browser ne scarica due).
+// prevB = B di ieri: si tiene finché i secchi restano tra ~150 kB e ~1 MB, così l'indirizzo dei secchi non cambia a ogni giro (le risposte restano un'ora in cache)
+function stIndex(cc, entries, day, prevB) {
   let size = 0; for (const [id, v] of entries) size += id.length + JSON.stringify(v).length + 4;
-  const B = Math.max(1, Math.min(999, Math.ceil(size / 400000))), out = Array.from({ length: B }, () => ({ v: 1, cc, day, B, st: {} }));
+  const keep = prevB > 0 && size / prevB >= 150000 && size / prevB <= 1000000;
+  const B = keep ? prevB : Math.max(1, Math.min(999, Math.ceil(size / 400000))), out = Array.from({ length: B }, () => ({ v: 1, cc, day, B, st: {} }));
   for (const [id, v] of entries) { const b = out[trnSB(id, B)].st; (b[id] || (b[id] = [])).push(v); }
   for (const b of out) for (const a of Object.values(b.st)) a.sort((p, q) => (p[3] < q[3] ? -1 : p[3] > q[3] ? 1 : 0));
   return out;
@@ -347,6 +349,9 @@ async function main() {
   const only = onlyI >= 0 ? args[onlyI + 1].split(',') : Object.keys(TRN_N);
   let chPos = null;
   const index = {}, factsDay = {}, best = [], worst = [], pct = {}, dn = dayNum(day), stNamesAll = {}; let wrote = 0, bytes = 0, shardErr = 0, stWrote = 0;
+  // indice per stazione: «treni recenti» rispetto a ieri, anche quando si rifà un giorno vecchio (--redo), altrimenti tornerebbero le chiavi d'orario vecchie
+  const stDn = Math.max(dn, dayNum(new Date(Date.now() - 86400000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Zurich' }).replace(/-/g, '')));
+  const oldNames = up || idxOnly ? await readShard('n/0').catch(() => null) : null;   // B di ieri per paese
   const DAY = idxOnly ? { S: {} } : await D.dayData(only, day, dir, false);   // prima tutto in memoria: servono le copie dei treni di confine negli altri paesi
   for (const cc of only) {
     let list = null, names = new Map(), rows = 0;
@@ -390,7 +395,7 @@ async function main() {
             const m28 = []; for (let i = Math.max(0, dn - 27 - t.d0); i < t.f.length; i++) { const v = t.f[i]; if (v != null && v !== -999) m28.push(Math.max(0, v)); }
             if (m28.length >= 3) means.push(m28.reduce((a, v) => a + v, 0) / m28.length);
           }
-          { const e = stEntries(k, t, dn); if (e.length) { for (const q of e) stE.push(q); stTr.push(t); } }   // indice per stazione
+          { const e = stEntries(k, t, stDn); if (e.length) { for (const q of e) stE.push(q); stTr.push(t); } }   // indice per stazione
           const num = trnNum(t.n); if (num == null) continue; ntr++;
           (index[trnBucket(num)] || (index[trnBucket(num)] = [])).push([cc, k, t.n, t.nm[0], t.nm[t.nm.length - 1], t.tm[0], num]);
         }
@@ -404,7 +409,7 @@ async function main() {
     // indice per stazione del paese: solo se tutte le sue fette sono state lette (con una fetta mancante i suoi treni sparirebbero dalla ricerca)
     if (ccErr) console.log(cc, 'indice per stazione non rifatto:', ccErr, 'fette con errore');
     else if (stTr.length) {
-      const bk = stIndex(cc, stE, day); stNamesAll[cc] = { B: bk.length, s: stNames(stTr, EXTRA_NAMES[cc]) };
+      const bk = stIndex(cc, stE, day, oldNames && oldNames.c && oldNames.c[cc] ? oldNames.c[cc].B : 0); stNamesAll[cc] = { B: bk.length, s: stNames(stTr, EXTRA_NAMES[cc]) };
       await pool(6, bk.map((b, i) => [b, i]), async ([b, i]) => {
         if (up) { bytes += await putShard('s' + cc + '/' + i, b); stWrote++; }
         else if (outDir) fs.writeFileSync(path.join(outDir, 's' + cc + '-' + i + '.json'), JSON.stringify(b));
@@ -417,7 +422,7 @@ async function main() {
   // elenco dei nomi: i paesi rifatti adesso al posto dei loro vecchi, gli altri come erano (un paese con errori resta con l'indice di ieri)
   if (Object.keys(stNamesAll).length) {
     let nm = { v: 1, day, c: {} };
-    if (up) { const old = await readShard('n/0'); if (old && old.c) nm.c = old.c; }
+    if (up && oldNames && oldNames.c) nm.c = oldNames.c;
     Object.assign(nm.c, stNamesAll); nm.day = day;
     if (up) bytes += await putShard('n/0', nm); else if (outDir) fs.writeFileSync(path.join(outDir, 'n-0.json'), JSON.stringify(nm));
     console.log('indice per stazione: paesi', Object.keys(stNamesAll).length, ', secchi scritti', stWrote);
