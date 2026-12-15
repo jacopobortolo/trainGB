@@ -257,8 +257,8 @@ var UA3 = { "User-Agent": "RailPulse/1.0 (+https://railpulse.ch; railpulse.ch@gm
 var FEEDS = {
   si: { urls: ["https://rt.gtfs.derp.si/sources/ijpp/trip_updates"], prefix: "si:" },
   sk: { urls: ["https://jbb.ghsq.de/gtfs/zsr/TripUpdates"], prefix: "" },
-  ro: { urls: ["https://rt.gtfs.baguette.pirnet.si/gtfs-rt/cfr-ro/trip_updates.pb"], num: /-0*(\d+)$/, keep: true },
-  pt: { urls: ["https://rt.gtfs.baguette.pirnet.si/gtfs-rt/cp/trip_updates.pb"], idre: /^(\d+)_/, keep: true },
+  ro: { urls: ["https://rt.gtfs.baguette.pirnet.si/gtfs-rt/cfr-ro/trip_updates.pb"], num: /-0*(\d+)$/, keep: true, tz: "Europe/Bucharest" },
+  pt: { urls: ["https://rt.gtfs.baguette.pirnet.si/gtfs-rt/cp/trip_updates.pb"], idre: /^(\d+)_/, keep: true, tz: "Europe/Lisbon" },
   // CP: l'id e «numero_data»; il codice del nostro orario e il numero
   dk: { d1: "tt:dk-rt" },
   // Danimarca: SIRI-ET (40 MB) letto dal job tools/dk_rt.py e caricato con PUT /api/live/tt/dk-rt
@@ -295,6 +295,15 @@ async function keepPut(env, cc, body, cache, origin) {
   } catch (e) {
   }
 }
+function feedDays(trips, tz, now) {
+  const f = (t) => new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(t).replace(/-/g, "");
+  const today = f(now), yest = f(now - 864e5);
+  const hour = +new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", hourCycle: "h23" }).format(now);
+  const dated = trips.filter((t) => /^\d{8}$/.test(t.sd || ""));
+  let frozen = "";
+  if (hour >= 6 && dated.length >= 10 && dated.every((t) => t.sd < today)) frozen = dated.reduce((m, t) => t.sd > m ? t.sd : m, "");
+  return { today, yest, frozen, ok: (sd) => !/^\d{8}$/.test(sd || "") || sd === today || sd === yest };
+}
 async function rtxRt(cc, request, url, env, ctx) {
   const F = FEEDS[cc];
   if (!F) return new Response('{"error":"not_found"}', { status: 404 });
@@ -323,7 +332,7 @@ async function rtxRt(cc, request, url, env, ctx) {
   };
   try {
     const d = {};
-    let ts = 0, ok = 0, err = "";
+    let ts = 0, ok = 0, err = "", froze = "";
     const M = F.trips ? await hrTrips(env) : null;
     await Promise.all(F.urls.map(async (u) => {
       try {
@@ -334,7 +343,13 @@ async function rtxRt(cc, request, url, env, ctx) {
         const x = readTrips(buf, Math.floor(Date.now() / 1e3), true);
         ok++;
         if (x.ts > ts) ts = x.ts;
+        const day = feedDays(x.trips, F.tz || "Europe/Zurich", Date.now());
+        if (day.frozen) {
+          froze = day.frozen;
+          return;
+        }
         for (const t of x.trips) {
+          if (!day.ok(t.sd)) continue;
           let k;
           if (F.map) {
             k = F.map(t.id, M);
@@ -357,12 +372,12 @@ async function rtxRt(cc, request, url, env, ctx) {
       }
     }));
     if (!ok) throw new Error(err || "nessun dato");
-    if (!Object.keys(d).length) {
+    if (!Object.keys(d).length && !froze) {
       if (stale) return stale;
       const k = await kept();
       if (k) return k;
     }
-    const body = JSON.stringify({ ts: Date.now(), feed: ts * 1e3, d });
+    const body = JSON.stringify(froze ? { ts: Date.now(), feed: ts * 1e3, d, frozen: froze } : { ts: Date.now(), feed: ts * 1e3, d });
     const res = new Response(body, { headers: { ...head, "Cache-Control": "public, max-age=30" } });
     ctx.waitUntil(Promise.all([cache.put(key, res.clone()), cache.put(new Request(url.origin + "/api/" + cc + "/rt?stale=1"), new Response(body, { headers: { ...head, "Cache-Control": "public, max-age=600" } })), F.keep && env && env.DB && Object.keys(d).length ? keepPut(env, cc, body, cache, url.origin) : null]));
     return res;
