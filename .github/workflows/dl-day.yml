@@ -8,13 +8,14 @@ on:
     inputs:
       day: { description: 'day AAAAMMGG (default: yesterday)', required: false, default: '' }
       final: { description: '1 = final pass (redo the provisional day); redo = also redo a final day (after fixing data by hand)', required: false, default: '' }
+      index_only: { description: '1 = only rebuild the station index of railpulse.ch/train from the stored history (no new day)', required: false, default: '' }
 concurrency:
   group: dl-day
   cancel-in-progress: false
 jobs:
   day:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -22,15 +23,18 @@ jobs:
       # Great Britain: real times at every stop from the hourly Darwin snapshots of the whole day (uk_at.py → exact-uk.json, read by the two steps below);
       # if it fails the delay log alone is used, as before
       - run: pip install -q requests && python uk_at.py ${{ inputs.day }} --out exact-uk.json
+        if: inputs.index_only != '1'
         continue-on-error: true
         timeout-minutes: 15
         env:
           RDM_KEY_SNAP: ${{ secrets.RDM_KEY_SNAP }}
       - run: node dl_day.js ${{ inputs.day }} --upload ${{ inputs.final != '' && '--final' || '' }}
+        if: inputs.index_only != '1'
         env:
           SOCIAL_CRON_KEY: ${{ secrets.SOCIAL_CRON_KEY }}
-      # history of every train (delay at every stop, 180 days) for railpulse.ch/train, in D1 via /api/live/trn/...
-      - run: node trn_build.js ${{ inputs.day }} --upload ${{ inputs.final == '1' && '--final' || '' }} ${{ inputs.final == 'redo' && '--redo' || '' }}
+      # history of every train (delay at every stop, 180 days) for railpulse.ch/train, in D1 via /api/live/trn/...; since 15.12.2026 also the long
+      # day-by-day memory (trn/h…) and the station index for the search between two stations (trn/s…, trn/n/0)
+      - run: node trn_build.js ${{ inputs.day }} --upload ${{ inputs.final == '1' && '--final' || '' }} ${{ inputs.final == 'redo' && '--redo' || '' }} ${{ inputs.index_only == '1' && '--index-only' || '' }}
         if: always()
         env:
           SOCIAL_CRON_KEY: ${{ secrets.SOCIAL_CRON_KEY }}

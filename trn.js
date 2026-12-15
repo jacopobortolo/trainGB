@@ -21,8 +21,9 @@ function trnShard(cc, o, d) {
 }
 function trnNum(name) { const m = String(name || '').replace(/^[^|]*\|/, '').match(/(\d+)\D*$/); return m ? +m[1] : null; }   // numero del treno: le ultime cifre del nome
 function trnBucket(n) { return n == null ? '' : String(n % 100).padStart(2, '0'); }   // indice di ricerca: per le ultime due cifre
+function trnSB(sid, B) { const s = trnSid(sid); let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) % (B || 1); }   // secchio dell'indice per stazione (trn/s<paese>/<secchio>; B dall'elenco dei nomi trn/n/0)
 /*/TRN*/
-  const T = { N: TRN_N, TZ: TRN_TZ, hm: trnHm, sid: trnSid, key: trnKey, shard: trnShard, num: trnNum, bucket: trnBucket };
+  const T = { N: TRN_N, TZ: TRN_TZ, hm: trnHm, sid: trnSid, key: trnKey, shard: trnShard, num: trnNum, bucket: trnBucket, sb: trnSB };
   // link alla pagina del treno da una corsa della mappa: o/d = id delle fermate di partenza e arrivo, ms = partenza programmata
   T.url = (cc, o, d, ms, name, lang) => '/train?c=' + cc + '&k=' + encodeURIComponent(trnKey(o, trnHm(cc, ms), d)) + (name ? '&n=' + encodeURIComponent(name) : '') + (lang ? '&l=' + lang : '');
   if (typeof window !== 'undefined') { window.TB = window.TB || {}; window.TB.trn = T; }

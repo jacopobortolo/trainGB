@@ -6,7 +6,12 @@
 // Archivio in D1 (tabella trn, PUT/GET /api/live/trn/<paese>/<fetta>), una fetta = JSON gzip:
 //   { v: 1, cc, days: [giorni già elaborati (numero di giorno dal 1970)], t: { chiave: treno } }
 //   treno = { n: nome, ids: [fermate], nm: [nomi], tm: [HHMM programmati], d0: primo giorno di f, f: [ritardo all'arrivo per giorno | null | -999 = soppresso],
-//             a: { fermata: [[AAAAMM, somma, osservazioni, massimo, oltre 5 min], …] } (6 mesi), r: [[giorno, [ritardo per fermata], ids se diverse], …] (14 giorni) }
+//             td: [HHMM di partenza da ogni fermata] (dal 15.12.2026), a: { fermata: [[AAAAMM, somma, osservazioni, massimo, oltre 5 min], …] } (6 mesi),
+//             r: [[giorno, [ritardo per fermata], ids se diverse], …] (14 giorni) }
+// Memoria lunga (dal 15.12.2026): trn/h<paese>/<fetta> = { v: 1, cc, t: { chiave: [come r, ma 180 giorni] } }, a parte perché /train non la scarichi
+// (la pagina la legge solo per «ritardo a una fermata», ?at=). Indice per stazione: trn/s<paese>/<secchio> = { v: 1, cc, day, B, st: { fermata: [voce, …] } },
+// voce = [chiave, nome, posizione della fermata, HHMM partenza, HHMM arrivo, misurati, entro 5 min, somma dei ritardi, soppressi, corse, giorni della settimana (bit 0 = domenica), ultimo giorno];
+// elenco dei nomi trn/n/0 = { v: 1, day, c: { paese: { B, s: [[nome, [fermate], treni], …] } } } (ricerca «da A a B» su /train).
 // Chiave del treno = js/trn.js (fermata di partenza | HHMM locale | fermata d'arrivo). Indice di ricerca i:<00..99> = [[paese, chiave, nome, da, a, HHMM, numero], …].
 // Una copia identica sta nel repository pubblico trainGB (workflow dl-day.yml, dopo dl_day.js): se cambia, ricopiarla insieme a dl_day.js.
 const fs = require('fs'), path = require('path'), zlib = require('zlib');
@@ -31,6 +36,7 @@ function trnShard(cc, o, d) {
 }
 function trnNum(name) { const m = String(name || '').replace(/^[^|]*\|/, '').match(/(\d+)\D*$/); return m ? +m[1] : null; }   // numero del treno: le ultime cifre del nome
 function trnBucket(n) { return n == null ? '' : String(n % 100).padStart(2, '0'); }   // indice di ricerca: per le ultime due cifre
+function trnSB(sid, B) { const s = trnSid(sid); let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) % (B || 1); }   // secchio dell'indice per stazione (trn/s<paese>/<secchio>; B dall'elenco dei nomi trn/n/0)
 /*/TRN*/
 const dayNum = (d) => Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8)) / 86400000;
 
@@ -52,17 +58,17 @@ function trainsDay(cc, rows, reg, pos, bor) {
     let fin = D.finalOf(cc, r, reg, pos), bdl = null;
     if (fin.d == null && !fin.c && bor) { const b = bor(cc, r); if (b) { fin = { d: b.d, c: false }; bdl = b.dl; } }   // treno di confine senza dato: ritardo a ogni fermata dalla copia nel paese vicino (tools/dl_day.js)
     if (fin.d == null && !fin.c) continue;   // nessun dato: non entra
-    const ids = [], tm = [];
-    for (let i = 4; i + 2 < r.length; i += 3) { ids.push(trnSid(r[i])); tm.push(trnHm(cc, (r[3] + (i === 4 ? r[i + 2] : r[i + 1])) * 1000)); }
+    const ids = [], tm = [], td = [];
+    for (let i = 4; i + 2 < r.length; i += 3) { ids.push(trnSid(r[i])); tm.push(trnHm(cc, (r[3] + (i === 4 ? r[i + 2] : r[i + 1])) * 1000)); td.push(trnHm(cc, (r[3] + r[i + 2]) * 1000)); }
     const o = ids[0], d = ids[ids.length - 1];
     let n = String(r[2] || ''); const jn = numOf(cc, r, reg); if (jn && trnNum(n) !== jn) n += ' ' + jn;   // «RE17 10429»: si cerca per numero
     // all'ultima fermata vale il ritardo all'arrivo (anche i dati comunicati subito dopo l'arrivo, come in dl_day.js): prima l'ultima fermata mostrava
     // l'ultima previsione prima del passaggio (REG 12590 del 23.11: +15 a Roma Termini, arrivo +13)
     const dl = fin.c ? null : bdl || perStop(cc, r, reg, pos); if (dl && fin.d != null) dl[dl.length - 1] = fin.d;
-    const x = { k: trnKey(o, tm[0], d), sh: trnShard(cc, o, d), n, ids, tm, f: fin.c ? -999 : fin.d, c: fin.c, dl };
+    const x = { k: trnKey(o, tm[0], d), sh: trnShard(cc, o, d), n, ids, tm, td, f: fin.c ? -999 : fin.d, c: fin.c, dl };
     if (r.full) {   // Svezia, linea di Narvik: chiave e ritardo fino a Riksgränsen, ma fermate e orari di tutta la corsa (le norvegesi senza ritardo)
-      const f = r.full; x.ids = []; x.tm = [];
-      for (let i = 4; i + 2 < f.length; i += 3) { x.ids.push(trnSid(f[i])); x.tm.push(trnHm(cc, (f[3] + (i === 4 ? f[i + 2] : f[i + 1])) * 1000)); }
+      const f = r.full; x.ids = []; x.tm = []; x.td = [];
+      for (let i = 4; i + 2 < f.length; i += 3) { x.ids.push(trnSid(f[i])); x.tm.push(trnHm(cc, (f[3] + (i === 4 ? f[i + 2] : f[i + 1])) * 1000)); x.td.push(trnHm(cc, (f[3] + f[i + 2]) * 1000)); }
       if (dl) x.dl = new Array(r.cut[0]).fill(null).concat(dl, new Array(r.cut[1]).fill(null));
     }
     out.push(x);
@@ -79,10 +85,10 @@ function trainsCh(tt, text, day) {
   for (const t of tt.trips || []) {
     if (t[1] === 'BAT') continue;
     const x = last.get(String(t[3])); if (!x) continue;
-    const f = t[4] || [], ids = [], tm = [], seqs = [];
-    for (let i = 0; i + 3 < f.length; i += 4) { const s = S[f[i]]; ids.push(String(s ? s[0] : f[i])); tm.push(trnHm('ch', mid + (i === 0 ? f[i + 2] : f[i + 1]) * 1000)); seqs.push(f[i + 3]); }
+    const f = t[4] || [], ids = [], tm = [], td = [], seqs = [];
+    for (let i = 0; i + 3 < f.length; i += 4) { const s = S[f[i]]; ids.push(String(s ? s[0] : f[i])); tm.push(trnHm('ch', mid + (i === 0 ? f[i + 2] : f[i + 1]) * 1000)); td.push(trnHm('ch', mid + f[i + 2] * 1000)); seqs.push(f[i + 3]); }
     if (ids.length < 2) continue;
-    const o = ids[0], d = ids[ids.length - 1], base = { k: trnKey(o, tm[0], d), sh: trnShard('ch', o, d), n: String(t[0] || t[1] || ''), ids, tm };
+    const o = ids[0], d = ids[ids.length - 1], base = { k: trnKey(o, tm[0], d), sh: trnShard('ch', o, d), n: String(t[0] || t[1] || ''), ids, tm, td };
     if (x[2]) { out.push({ ...base, f: -999, c: true, dl: null }); continue; }
     const bySeq = new Map((x[3] || []).map((q) => [q[0], Math.round(q[1] / 60)])), dl = []; let cur = null;
     for (const q of seqs) { if (bySeq.has(q)) cur = bySeq.get(q); dl.push(cur); }
@@ -100,8 +106,9 @@ function trainsCh(tt, text, day) {
 }
 // toglie da una fetta il contributo di un giorno (ritardo all'arrivo, medie per fermata del mese, corsa recente): serve a rifare un giorno provvisorio.
 // Il ritardo massimo per fermata del mese (m[3]) non si può togliere e resta.
-function unmerge(shard, dn, mon) {
-  for (const t of Object.values(shard.t)) {
+function unmerge(shard, dn, mon, hist) {
+  for (const [k, t] of Object.entries(shard.t)) {
+    if (hist && hist.t && hist.t[k]) hist.t[k] = hist.t[k].filter((x) => x[0] !== dn);   // memoria lunga: lo stesso giorno esce anche da lì
     if (dn >= t.d0 && dn < t.d0 + t.f.length) t.f[dn - t.d0] = null;
     const q = (t.r || []).find((x) => x[0] === dn); if (!q) continue;
     (q[2] || t.ids).forEach((id, j) => {
@@ -113,12 +120,15 @@ function unmerge(shard, dn, mon) {
 }
 // unisce i treni del giorno a una fetta dell'archivio (funzione pura: provata in tests/run.js)
 // final = passaggio di mezzogiorno (dal 25.11.2026): un giorno entrato di notte come provvisorio (shard.prov) viene tolto e rimesso con i dati completi
-function merge(shard, list, day, final = true, redo = false) {   // redo: rifà anche un giorno definitivo (correzioni a mano dei dati, --redo)
+// hist = memoria lunga della fetta (trn/h<paese>/<fetta>): stesso formato di r, 180 giorni; facoltativa (senza, come prima del 15.12.2026)
+function merge(shard, list, day, final = true, redo = false, hist = null) {   // redo: rifà anche un giorno definitivo (correzioni a mano dei dati, --redo)
   const dn = dayNum(day), mon = +day.slice(0, 6);
   shard.prov = shard.prov || [];
+  const H = hist ? hist.t || (hist.t = {}) : null;
+  if (H) for (const [k, t] of Object.entries(shard.t)) if (!H[k] && t.r && t.r.length) H[k] = t.r.map((q) => q.slice());   // primo giro: la memoria lunga parte dalle corse recenti (14 giorni)
   if (shard.days.includes(dn)) {   // giorno già elaborato: le medie per fermata non vanno contate due volte
     if (!final || !(redo || shard.prov.includes(dn))) return false;
-    unmerge(shard, dn, mon);
+    unmerge(shard, dn, mon, hist);
   }
   shard.days = shard.days.concat(dn).filter((x, i, a) => x > dn - KEEP && a.indexOf(x) === i).sort((a, b) => a - b);
   shard.prov = shard.prov.filter((x) => x !== dn && shard.days.includes(x)); if (!final) shard.prov.push(dn);
@@ -128,8 +138,12 @@ function merge(shard, list, day, final = true, redo = false) {   // redo: rifà 
     let t = shard.t[x.k];
     if (!t) t = shard.t[x.k] = { n: x.n, ids: x.ids, nm: [], tm: x.tm, d0: dn, f: [], a: {}, r: [] };
     if (dn >= t.d0 + t.f.length - 1 || !t.f.length) {   // orario più recente
-      if (t.ids.join() !== x.ids.join()) for (const q of t.r || []) if (!q[2]) q[2] = t.ids;   // le corse recenti scritte senza fermate valevano per le fermate di prima
-      t.n = x.n; t.ids = x.ids; t.tm = x.tm;
+      if (t.ids.join() !== x.ids.join()) {
+        for (const q of (t.r || []).concat(H && H[x.k] || [])) if (!q[2]) q[2] = t.ids;   // le corse scritte senza fermate valevano per le fermate di prima
+        // i nomi seguono le fermate (prima restavano per posizione: una fermata senza nome nell'elenco prendeva quello della fermata che stava lì prima; «Whitechapel» per TCR, 15.12.2026)
+        t.nm = x.ids.map((id) => { const i = t.ids.indexOf(id); return i >= 0 ? (t.nm || [])[i] || '' : ''; });
+      }
+      t.n = x.n; t.ids = x.ids; t.tm = x.tm; if (x.td) t.td = x.td;
     }
     if (dn < t.d0) { t.f = new Array(t.d0 - dn).fill(null).concat(t.f); t.d0 = dn; }
     while (t.f.length <= dn - t.d0) t.f.push(null);
@@ -142,7 +156,9 @@ function merge(shard, list, day, final = true, redo = false) {   // redo: rifà 
         m[1] += v; m[2]++; if (v > m[3]) m[3] = v; if (v > 5) m[4]++;
       });
       const same = x.ids.join() === t.ids.join();
-      t.r = t.r.filter((q) => q[0] !== dn).concat([same ? [dn, x.dl] : [dn, x.dl, x.ids]]).sort((p, q) => p[0] - q[0]).slice(-RECENT);
+      const e = same ? [dn, x.dl] : [dn, x.dl, x.ids];
+      t.r = t.r.filter((q) => q[0] !== dn).concat([e]).sort((p, q) => p[0] - q[0]).slice(-RECENT);
+      if (H) H[x.k] = (H[x.k] || []).filter((q) => q[0] !== dn).concat([e.slice()]).sort((p, q) => p[0] - q[0]);
     }
   }
   for (const [k, t] of Object.entries(shard.t)) {   // fuori dalla finestra di 180 giorni
@@ -151,7 +167,58 @@ function merge(shard, list, day, final = true, redo = false) {   // redo: rifà 
     while (t.f.length && t.f[0] == null) { t.f.shift(); t.d0++; }
     if (!t.f.length) delete shard.t[k];
   }
+  if (H) for (const k of Object.keys(H)) {   // memoria lunga: stessa finestra di 180 giorni, via i treni usciti dall'archivio
+    if (!shard.t[k]) { delete H[k]; continue; }
+    H[k] = H[k].filter((q) => q[0] > dn - KEEP); if (!H[k].length) delete H[k];
+  }
   return true;
+}
+// memoria lunga troppo grande per una riga di D1 (1,9 MB compressi): via i giorni più vecchi, una settimana alla volta (meglio che non scriverla)
+function fitHist(hist, maxBytes = 1800000) {
+  let cut = 0;
+  for (;;) {
+    const size = zlib.gzipSync(JSON.stringify(hist)).length; if (size <= maxBytes) return cut;
+    let min = Infinity; for (const a of Object.values(hist.t)) for (const q of a) if (q[0] < min) min = q[0];
+    if (!isFinite(min)) return cut;
+    cut = min + 7; for (const k of Object.keys(hist.t)) { hist.t[k] = hist.t[k].filter((q) => q[0] >= cut); if (!hist.t[k].length) delete hist.t[k]; }
+  }
+}
+// ---- indice per stazione (dal 15.12.2026): per ogni fermata i treni che ci passano, con la puntualità misurata proprio lì ----
+// Solo i treni che hanno circolato negli ultimi 8 giorni: dopo un cambio d'orario la chiave vecchia (partenza|ora|arrivo) smette e non deve comparire due volte.
+// Numeri a ogni fermata dalle medie mensili a[] (dal 23.11.2026); soppressi, corse e giorni della settimana dal ritardo all'arrivo f[].
+function stEntries(k, t, dn) {
+  let recent = false;
+  for (let i = Math.max(0, dn - 7 - t.d0); i < t.f.length; i++) if (t.f[i] != null) { recent = true; break; }
+  if (!recent || !t.ids || t.ids.length < 2) return [];
+  let runs = 0, canc = 0, mask = 0, last = 0;
+  t.f.forEach((v, i) => { if (v == null) return; runs++; last = t.d0 + i; if (v === -999) canc++; if (t.d0 + i > dn - 35) mask |= 1 << new Date((t.d0 + i) * 86400000).getUTCDay(); });
+  return t.ids.map((id, j) => {
+    let n = 0, sum = 0, o5 = 0; for (const m of (t.a || {})[id] || []) { sum += m[1]; n += m[2]; o5 += m[4]; }
+    return [id, [k, t.n, j, (t.td || [])[j] || t.tm[j], t.tm[j], n, n - o5, Math.round(sum), canc, runs, mask, last]];
+  });
+}
+// secchi di un paese: entries = [[fermata, voce], …]; B scelto perché un secchio resti sotto ~400 kB di JSON (il browser ne scarica due)
+function stIndex(cc, entries, day) {
+  let size = 0; for (const [id, v] of entries) size += id.length + JSON.stringify(v).length + 4;
+  const B = Math.max(1, Math.min(999, Math.ceil(size / 400000))), out = Array.from({ length: B }, () => ({ v: 1, cc, day, B, st: {} }));
+  for (const [id, v] of entries) { const b = out[trnSB(id, B)].st; (b[id] || (b[id] = [])).push(v); }
+  for (const b of out) for (const a of Object.values(b.st)) a.sort((p, q) => (p[3] < q[3] ? -1 : p[3] > q[3] ? 1 : 0));
+  return out;
+}
+// elenco dei nomi per la ricerca: fermate con lo stesso nome unite (Svizzera, Germania: più id per una stazione), ordine per numero di treni
+// Il nome di una fermata è quello più frequente tra i treni che la servono (nomi vecchi rimasti per posizione in alcuni treni non contano).
+function stNames(trains, extra = {}) {
+  const votes = new Map();
+  for (const t of trains) (t.ids || []).forEach((id, j) => {
+    let nm = String((t.nm || [])[j] || '').trim(); if (!nm || nm === id) nm = extra[id] || id; v = votes.get(id) || votes.set(id, { n: 0, c: new Map() }).get(id);
+    v.n++; v.c.set(nm, (v.c.get(nm) || 0) + 1);
+  });
+  const m = new Map();
+  for (const [id, v] of votes) {
+    let best = id, bn = -1; for (const [nm, c] of v.c) if (c > bn) { best = nm; bn = c; }
+    const z = m.get(best) || m.set(best, [best, [], 0]).get(best); z[1].push(id); z[2] += v.n;
+  }
+  return [...m.values()].sort((a, b) => b[2] - a[2]);
 }
 // ---- curiosità e record per /stats (dal 24.11.2026): numeri di un giorno per paese, poi riassunti su 7 e 28 giorni (tt:factsraw → tt:facts) ----
 const catOf = (n) => { const s = String(n || ''), i = s.indexOf('|'); if (i > 0) return s.slice(0, i); const m = s.match(/^[A-Za-zÀ-ž]+/); return m ? m[0] : ''; };   // gestore se c'è, altrimenti la categoria (TGV, RE, AVE…)
@@ -240,13 +307,20 @@ function summarizeFacts(raw, day, wk, pct) {
   out.st = [...stAll.values()].filter((z) => z[4] >= 30).map((z) => [z[0], z[1], z[2], Math.round((10 * z[3]) / z[4]) / 10, z[4], Math.round((100 * z[5]) / z[4])]).sort((a, b) => b[3] - a[3]).slice(0, 15);
   return out;
 }
+// fermate che mancano dall'elenco delle stazioni del paese (Gran Bretagna: stazioni centrali della Elizabeth line, fuori da NaPTAN rail; Eurostar oltre Londra)
+const EXTRA_NAMES = { uk: { BDS: 'Bond Street', TCR: 'Tottenham Court Road', WWC: 'Woolwich', CUS: 'Custom House', CWX: 'Canary Wharf', AMS: 'Amsterdam Centraal', ROT: 'Rotterdam Centraal' } };
 // nomi delle fermate (js/<paese>-stations.js «id|nome|lat|lon»)
 async function namesOf(cc) {
   const f = path.join(__dirname, '..', 'js', cc + '-stations.js');
   const js = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : await (await get(SITE + '/js/' + cc + '-stations.js')).text();
   const m = new Map(), body = (/=\s*"([\s\S]*)"/.exec(js) || [])[1] || '';
   for (const l of body.split('\\n')) { const p = l.split('|'); if (p.length >= 4) m.set(p[0], p[1]); }
+  for (const [id, nm] of Object.entries(EXTRA_NAMES[cc] || {})) if (!m.has(id)) m.set(id, nm);
   return m;
+}
+async function pool(n, items, fn) {   // al massimo n alla volta, nell'ordine
+  let i = 0; const run = async () => { while (i < items.length) { const it = items[i++]; await fn(it); } };
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, run));
 }
 async function get(url, auth) {
   const r = await fetch(url, { headers: { 'User-Agent': 'railpulse-tools', ...(auth ? { Authorization: 'Bearer ' + KEY } : {}) } });
@@ -268,13 +342,15 @@ async function main() {
   const args = process.argv.slice(2), dirI = args.indexOf('--dir'), dir = dirI >= 0 ? args[dirI + 1] : '', onlyI = args.indexOf('--only');
   const day = args.find((a) => /^\d{8}$/.test(a)) || new Date(Date.now() - 86400000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Zurich' }).replace(/-/g, '');
   const up = args.includes('--upload'), final = args.includes('--final') || args.includes('--redo'), redo = args.includes('--redo'); if (up && !KEY) throw new Error('manca SOCIAL_CRON_KEY');
+  // --index-only: nessun giorno nuovo; legge le fette pubbliche e rifà solo l'indice per stazione e l'elenco dei nomi (con --upload li carica, con --out <cartella> li scrive su disco)
+  const idxOnly = args.includes('--index-only'), outI = args.indexOf('--out'), outDir = outI >= 0 ? args[outI + 1] : '';
   const only = onlyI >= 0 ? args[onlyI + 1].split(',') : Object.keys(TRN_N);
   let chPos = null;
-  const index = {}, factsDay = {}, best = [], worst = [], pct = {}, dn = dayNum(day); let wrote = 0, bytes = 0, shardErr = 0;
-  const DAY = await D.dayData(only, day, dir, false);   // prima tutto in memoria: servono le copie dei treni di confine negli altri paesi
+  const index = {}, factsDay = {}, best = [], worst = [], pct = {}, dn = dayNum(day), stNamesAll = {}; let wrote = 0, bytes = 0, shardErr = 0, stWrote = 0;
+  const DAY = idxOnly ? { S: {} } : await D.dayData(only, day, dir, false);   // prima tutto in memoria: servono le copie dei treni di confine negli altri paesi
   for (const cc of only) {
     let list = null, names = new Map(), rows = 0;
-    try {
+    if (!idxOnly) try {
       const q = DAY.S[cc]; if (q.err) throw q.err;
       const tt = q.tt;
       list = cc === 'ch' ? trainsCh(tt, q.text, day) : trainsDay(cc, q.rows, q.reg, cc === 'gr' || cc === 'ee' ? q.pos : null, DAY.bor);
@@ -294,12 +370,14 @@ async function main() {
       } catch (e) { console.log(cc, 'zone:', e.message); }
       factsDay[cc] = dayFacts(list, names, zoneOf, cc);
     }
-    let ntr = 0; const means = [];
-    {
-      for (let sh = 0; sh < TRN_N[cc]; sh++) try {
+    let ntr = 0; const means = [], stE = [], stTr = []; let ccErr = 0;
+    const readAll = up || idxOnly;   // senza --upload né --index-only: prova in locale, fette vuote
+    await pool(4, Array.from({ length: TRN_N[cc] }, (_, i) => i), async (sh) => {   // 4 fette alla volta (prima una: 9 minuti per tutto il giro)
+      try {
         const name = cc + '/' + sh;
-        const shard = up ? (await readShard(name)) || { v: 1, cc, days: [], t: {} } : { v: 1, cc, days: [], t: {} };
-        const changed = list ? merge(shard, by.get(sh) || [], day, final, redo) : false;
+        const [shard0, hist0] = readAll ? await Promise.all([readShard(name), idxOnly ? null : readShard('h' + name)]) : [null, null];
+        const shard = shard0 || { v: 1, cc, days: [], t: {} }, hist = hist0 || { v: 1, cc, t: {} };
+        const changed = list ? merge(shard, by.get(sh) || [], day, final, redo, hist) : false;
         for (const [k, t] of Object.entries(shard.t)) {
           if (changed) t.nm = t.ids.map((id, j) => names.get(id) || t.nm[j] || id);
           { // treni della settimana (almeno 5 corse negli ultimi 7 giorni) e ritardo medio di ogni treno negli ultimi 28 giorni (almeno 3 corse) per «batte il …%»
@@ -312,15 +390,39 @@ async function main() {
             const m28 = []; for (let i = Math.max(0, dn - 27 - t.d0); i < t.f.length; i++) { const v = t.f[i]; if (v != null && v !== -999) m28.push(Math.max(0, v)); }
             if (m28.length >= 3) means.push(m28.reduce((a, v) => a + v, 0) / m28.length);
           }
+          { const e = stEntries(k, t, dn); if (e.length) { for (const q of e) stE.push(q); stTr.push(t); } }   // indice per stazione
           const num = trnNum(t.n); if (num == null) continue; ntr++;
           (index[trnBucket(num)] || (index[trnBucket(num)] = [])).push([cc, k, t.n, t.nm[0], t.nm[t.nm.length - 1], t.tm[0], num]);
         }
-        if (up && changed) { bytes += await putShard(name, shard); wrote++; }
-      } catch (e) { shardErr++; console.log(cc + '/' + sh, 'archivio:', e.message); }   // una fetta fallita non ferma le altre del paese
+        if (up && changed) {
+          bytes += await putShard(name, shard); wrote++;
+          const cut = fitHist(hist); if (cut) console.log(name, 'memoria lunga ridotta: giorni dal', new Date(cut * 86400000).toISOString().slice(0, 10));
+          bytes += await putShard('h' + name, hist); wrote++;
+        }
+      } catch (e) { shardErr++; ccErr++; console.log(cc + '/' + sh, 'archivio:', e.message); }   // una fetta fallita non ferma le altre del paese
+    });
+    // indice per stazione del paese: solo se tutte le sue fette sono state lette (con una fetta mancante i suoi treni sparirebbero dalla ricerca)
+    if (ccErr) console.log(cc, 'indice per stazione non rifatto:', ccErr, 'fette con errore');
+    else if (stTr.length) {
+      const bk = stIndex(cc, stE, day); stNamesAll[cc] = { B: bk.length, s: stNames(stTr, EXTRA_NAMES[cc]) };
+      await pool(6, bk.map((b, i) => [b, i]), async ([b, i]) => {
+        if (up) { bytes += await putShard('s' + cc + '/' + i, b); stWrote++; }
+        else if (outDir) fs.writeFileSync(path.join(outDir, 's' + cc + '-' + i + '.json'), JSON.stringify(b));
+      });
+      console.log(cc, 'indice per stazione:', stTr.length, 'treni,', stNamesAll[cc].s.length, 'nomi,', bk.length, 'secchi');
     }
     if (means.length >= 50) { means.sort((a, b) => a - b); pct[cc] = Array.from({ length: 21 }, (_, i) => Math.round(10 * means[Math.min(means.length - 1, Math.floor((i / 20) * (means.length - 1)))]) / 10); }
     console.log(cc, 'treni del giorno', list ? list.length : '-', 'su', rows, '· in archivio con numero', ntr);
   }
+  // elenco dei nomi: i paesi rifatti adesso al posto dei loro vecchi, gli altri come erano (un paese con errori resta con l'indice di ieri)
+  if (Object.keys(stNamesAll).length) {
+    let nm = { v: 1, day, c: {} };
+    if (up) { const old = await readShard('n/0'); if (old && old.c) nm.c = old.c; }
+    Object.assign(nm.c, stNamesAll); nm.day = day;
+    if (up) bytes += await putShard('n/0', nm); else if (outDir) fs.writeFileSync(path.join(outDir, 'n-0.json'), JSON.stringify(nm));
+    console.log('indice per stazione: paesi', Object.keys(stNamesAll).length, ', secchi scritti', stWrote);
+  }
+  if (idxOnly) return;
   if (shardErr) console.log('ATTENZIONE:', shardErr, 'fette non lette o non scritte: indice di ricerca non riscritto');
   if (up && !shardErr && only.length === Object.keys(TRN_N).length) for (let b = 0; b < 100; b++) { const bb = String(b).padStart(2, '0'); bytes += await putShard('i/' + bb, { v: 1, day, e: index[bb] || [] }); wrote++; }
   console.log('fette scritte', wrote, 'byte', bytes);
@@ -340,5 +442,5 @@ async function main() {
     }
   }
 }
-module.exports = { typeOf, zoneFinder, pip, dayFacts, summarizeFacts, weekRuns, catOf, perStop, numOf, trainsDay, trainsCh, merge, unmerge, dayNum };
+module.exports = { stEntries, stIndex, stNames, fitHist, typeOf, zoneFinder, pip, dayFacts, summarizeFacts, weekRuns, catOf, perStop, numOf, trainsDay, trainsCh, merge, unmerge, dayNum };
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
