@@ -147,7 +147,10 @@ async function exactDay(cc, day, dir) {
     if (!r.ok) throw new Error('Digitraffic ' + r.status);
     return exactFi(await r.json());
   }
-  return exactSe(await (await get(SITE + '/api/se/day?d=' + day + '&rt=1', true)).json(), day);
+  // tre parti: Trafikverket dà al massimo un certo numero di annunci per richiesta (con il giorno intero insieme i notturni restavano tagliati, 16.12.2026)
+  const all = [];
+  for (const p of [1, 2, 3]) { const j = await (await get(SITE + '/api/se/day?d=' + day + '&rt=1&p=' + p, true)).json(); all.push(...(j && j.RESPONSE && j.RESPONSE.RESULT && j.RESPONSE.RESULT[0] && j.RESPONSE.RESULT[0].TrainAnnouncement || [])); }
+  return exactSe({ RESPONSE: { RESULT: [{ TrainAnnouncement: all }] } }, day);
 }
 // Norvegia: Entur non conserva le corse concluse, quindi il registro resta; ma dal 25.11.2026 ogni valore porta anche le ultime fermate già fatte con
 // l'orario REALE ([marciapiede, minuti], quarto campo: tools/no_rt.py). Unendo tutti i valori di una corsa → Map stazione → minuti; null se non ce ne sono.
