@@ -22,10 +22,17 @@ function trnShard(cc, o, d) {
 function trnNum(name) { const m = String(name || '').replace(/^[^|]*\|/, '').match(/(\d+)\D*$/); return m ? +m[1] : null; }   // numero del treno: le ultime cifre del nome
 function trnBucket(n) { return n == null ? '' : String(n % 100).padStart(2, '0'); }   // indice di ricerca: per le ultime due cifre
 function trnSB(sid, B) { const s = trnSid(sid); let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) % (B || 1); }   // secchio dell'indice per stazione (trn/s<paese>/<secchio>; B dall'elenco dei nomi trn/n/0)
+const TRN_PB = 64;   // secchi delle pagine dei treni (trn/p<paese>/<secchio>, dal 17.12.2026): NON cambiare, gli indirizzi dei secchi dipendono da qui
+function trnSlug(name) {   // indirizzo della pagina di un treno, /train/<paese>/<slug>: «FR 9612» → fr-9612, «ČD|Os 4777» → os-4777, «SJ|Tåg 98» → sj-98
+  let s = String(name || ''); const i = s.indexOf('|');
+  if (i >= 0) { const r = s.slice(i + 1); s = /^Tåg /.test(r) ? s.slice(0, i) + ' ' + r.slice(4) : r; }
+  return s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ß/g, 'ss').replace(/[øØ]/g, 'o').replace(/[æÆ]/g, 'ae').replace(/[łŁ]/g, 'l').replace(/[đĐ]/g, 'd').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+}
 /*/TRN*/
-  const T = { N: TRN_N, TZ: TRN_TZ, hm: trnHm, sid: trnSid, key: trnKey, shard: trnShard, num: trnNum, bucket: trnBucket, sb: trnSB };
+  const T = { N: TRN_N, TZ: TRN_TZ, hm: trnHm, sid: trnSid, key: trnKey, shard: trnShard, num: trnNum, bucket: trnBucket, sb: trnSB, slug: trnSlug, PB: TRN_PB };
   // link alla pagina del treno da una corsa della mappa: o/d = id delle fermate di partenza e arrivo, ms = partenza programmata
   T.url = (cc, o, d, ms, name, lang) => '/train?c=' + cc + '&k=' + encodeURIComponent(trnKey(o, trnHm(cc, ms), d)) + (name ? '&n=' + encodeURIComponent(name) : '') + (lang ? '&l=' + lang : '');
+  T.page = (cc, name, lang) => '/train/' + cc + '/' + trnSlug(name) + (lang ? '?l=' + lang : '');   // pagina del treno con indirizzo proprio (worker/train-page.js)
   if (typeof window !== 'undefined') { window.TB = window.TB || {}; window.TB.trn = T; }
   if (typeof module !== 'undefined') module.exports = T;
 })();

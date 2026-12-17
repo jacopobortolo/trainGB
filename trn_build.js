@@ -37,6 +37,12 @@ function trnShard(cc, o, d) {
 function trnNum(name) { const m = String(name || '').replace(/^[^|]*\|/, '').match(/(\d+)\D*$/); return m ? +m[1] : null; }   // numero del treno: le ultime cifre del nome
 function trnBucket(n) { return n == null ? '' : String(n % 100).padStart(2, '0'); }   // indice di ricerca: per le ultime due cifre
 function trnSB(sid, B) { const s = trnSid(sid); let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) % (B || 1); }   // secchio dell'indice per stazione (trn/s<paese>/<secchio>; B dall'elenco dei nomi trn/n/0)
+const TRN_PB = 64;   // secchi delle pagine dei treni (trn/p<paese>/<secchio>, dal 17.12.2026): NON cambiare, gli indirizzi dei secchi dipendono da qui
+function trnSlug(name) {   // indirizzo della pagina di un treno, /train/<paese>/<slug>: «FR 9612» → fr-9612, «ČD|Os 4777» → os-4777, «SJ|Tåg 98» → sj-98
+  let s = String(name || ''); const i = s.indexOf('|');
+  if (i >= 0) { const r = s.slice(i + 1); s = /^Tåg /.test(r) ? s.slice(0, i) + ' ' + r.slice(4) : r; }
+  return s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ß/g, 'ss').replace(/[øØ]/g, 'o').replace(/[æÆ]/g, 'ae').replace(/[łŁ]/g, 'l').replace(/[đĐ]/g, 'd').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+}
 /*/TRN*/
 const dayNum = (d) => Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8)) / 86400000;
 
@@ -233,6 +239,58 @@ function stNames(trains, extra = {}) {
   }
   return [...m.values()].sort((a, b) => b[2] - a[2]);
 }
+// ---- pagine dei treni con indirizzo proprio (dal 17.12.2026): /train/<paese>/<slug>, worker/train-page.js ----
+// Per ogni nome di treno (slug) un riassunto GIÀ calcolato, così il sito scrive i numeri nell'HTML senza leggere le fette: trn/p<paese>/<secchio> =
+// { v: 1, cc, day, t: { slug: voce } }, secchio = trnSB(slug, TRN_PB). Un nome ha spesso più chiavi (orari diversi nei giorni, cambio d'orario):
+// la pagina mostra la variante principale (ha circolato negli ultimi 8 giorni, poi più corse misurate) e le altre come collegamenti.
+// Stesse regole di analyse in js/train.js: puntuale = al massimo 5 minuti all'arrivo al capolinea, soppresse fuori, anticipo = 0.
+// Niente Svizzera ed Estonia (il nome è la linea, non il treno) né Gran Bretagna (headcode ripetuti più volte al giorno).
+// trn/m/0 = { v: 1, day, c: { paese: [slug, …] } }: le pagine messe nella sitemap dei treni (pgListed).
+const PG_SKIP = new Set(['ch', 'uk', 'ee']), PG_MIN = 10;
+function pgVariant(k, t, dn) {
+  if (!t.ids || t.ids.length < 2 || trnNum(t.n) == null) return null;
+  let okN = 0, ok5 = 0, sum = 0, max = null, maxDay = 0, cx = 0, first = 0, last = 0, mask = 0;
+  (t.f || []).forEach((v, i) => {
+    if (v == null) return; const d = t.d0 + i; if (!first) first = d; last = d; mask |= 1 << new Date(d * 86400000).getUTCDay();
+    if (v === -999) { cx++; return; }
+    okN++; if (v <= 5) ok5++; sum += Math.max(0, v); if (max == null || v > max) { max = v; maxDay = d; }
+  });
+  if (!last) return null;
+  let ws = '', wa = 0;   // fermata con il ritardo medio più alto (almeno 2 passaggi misurati e almeno 1 minuto)
+  t.ids.forEach((id, j) => { const a = (t.a || {})[id] || []; let q = 0, n = 0; for (const m of a) { q += m[1]; n += m[2]; } if (n >= 2 && q / n > wa) { wa = q / n; ws = (t.nm || [])[j] || id; } });
+  const L = t.ids.length - 1, nm = (j) => (t.nm || [])[j] || t.ids[j];
+  return { k, n: t.n, a: nm(0), b: nm(L), ta: t.tm[0], tb: t.tm[L], ns: t.ids.length, okN, ok5, sum: Math.round(sum), max, maxDay, cx, first, last, mask, rec: last >= dn - 7 ? 1 : 0,
+    ws: wa >= 1 ? ws : '', wa: wa >= 1 ? Math.round(wa * 10) / 10 : 0, st: t.ids.map((id, j) => [nm(j), t.tm[j]]) };
+}
+const pgListed = (e) => !!(e.rec && e.ld && e.okN >= PG_MIN);   // nella sitemap: lunga percorrenza, in circolazione, almeno 10 corse misurate
+function pgIndex(cc, vars, day) {
+  const by = new Map(); for (const v of vars) { const sl = trnSlug(v.n); if (sl && sl.length > 1) (by.get(sl) || by.set(sl, []).get(sl)).push(v); }
+  const out = Array.from({ length: TRN_PB }, () => ({ v: 1, cc, day, t: {} })), list = [];
+  for (const [slug, a] of by) {
+    a.sort((p, q) => q.rec - p.rec || q.okN - p.okN || q.last - p.last || (p.k < q.k ? -1 : 1));
+    const e = Object.assign({}, a[0], { ld: typeOf(cc, a[0].n) === 'ld' ? 1 : 0, o: a.slice(1).filter((v) => v.rec).slice(0, 8).map((v) => [v.k, v.a, v.b, v.ta, v.tb, v.okN, v.ok5]) });
+    out[trnSB(slug, TRN_PB)].t[slug] = e;
+    if (pgListed(e)) list.push(slug);
+  }
+  return { out, list: list.sort() };
+}
+// lo stesso treno negli archivi di due paesi (EC, RJ, notturni: stesso slug, almeno 2 fermate con lo stesso nome): resta in elenco la pagina con più fermate,
+// l'altra la indica come indirizzo principale (x = [paese, slug])
+function pgDedupe(all) {
+  const seen = new Map(); let n = 0;
+  for (const cc of Object.keys(all)) for (const slug of all[cc].list) (seen.get(slug) || seen.set(slug, []).get(slug)).push(cc);
+  for (const [slug, ccs] of seen) {
+    if (ccs.length < 2) continue;
+    const E = (cc) => all[cc].out[trnSB(slug, TRN_PB)].t[slug], names = (e) => new Set(e.st.map((q) => trnSlug(q[0])));
+    const ord = ccs.slice().sort((p, q) => E(q).ns - E(p).ns || E(q).okN - E(p).okN || (p < q ? -1 : 1)), top = ord[0], tn = names(E(top));
+    for (const cc of ord.slice(1)) {
+      let c = 0; for (const x of names(E(cc))) if (tn.has(x)) c++;
+      if (c < 2) continue;
+      E(cc).x = [top, slug]; all[cc].list = all[cc].list.filter((q) => q !== slug); n++;
+    }
+  }
+  return n;
+}
 // ---- curiosità e record per /stats (dal 24.11.2026): numeri di un giorno per paese, poi riassunti su 7 e 28 giorni (tt:factsraw → tt:facts) ----
 const catOf = (n) => { const s = String(n || ''), i = s.indexOf('|'); if (i > 0) return s.slice(0, i); const m = s.match(/^[A-Za-zÀ-ž]+/); return m ? m[0] : ''; };   // gestore se c'è, altrimenti la categoria (TGV, RE, AVE…)
 // Tipo di treno per la classifica dei paesi su /stats: 'ld' lunga percorrenza (alta velocità, intercity, notturni) o 'rg' regionali e suburbani.
@@ -359,7 +417,7 @@ async function main() {
   const idxOnly = args.includes('--index-only'), outI = args.indexOf('--out'), outDir = outI >= 0 ? args[outI + 1] : '';
   const only = onlyI >= 0 ? args[onlyI + 1].split(',') : Object.keys(TRN_N);
   let chPos = null;
-  const index = {}, factsDay = {}, best = [], worst = [], pct = {}, dn = dayNum(day), stNamesAll = {}; let wrote = 0, bytes = 0, shardErr = 0, stWrote = 0;
+  const index = {}, pgAll = {}, factsDay = {}, best = [], worst = [], pct = {}, dn = dayNum(day), stNamesAll = {}; let wrote = 0, bytes = 0, shardErr = 0, stWrote = 0;
   // indice per stazione: «treni recenti» rispetto a ieri, anche quando si rifà un giorno vecchio (--redo), altrimenti tornerebbero le chiavi d'orario vecchie
   const stDn = Math.max(dn, dayNum(new Date(Date.now() - 86400000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Zurich' }).replace(/-/g, '')));
   const oldNames = up || idxOnly ? await readShard('n/0').catch(() => null) : null;   // B di ieri per paese
@@ -386,7 +444,7 @@ async function main() {
       } catch (e) { console.log(cc, 'zone:', e.message); }
       factsDay[cc] = dayFacts(list, names, zoneOf, cc);
     }
-    let ntr = 0; const means = [], stE = [], stTr = []; let ccErr = 0;
+    let ntr = 0; const means = [], stE = [], stTr = [], pgV = []; let ccErr = 0;
     const readAll = up || idxOnly;   // senza --upload né --index-only: prova in locale, fette vuote
     await pool(4, Array.from({ length: TRN_N[cc] }, (_, i) => i), async (sh) => {   // 4 fette alla volta (prima una: 9 minuti per tutto il giro)
       try {
@@ -407,6 +465,7 @@ async function main() {
             if (m28.length >= 3) means.push(m28.reduce((a, v) => a + v, 0) / m28.length);
           }
           { const e = stEntries(k, t, stDn, (hist.t && hist.t[k]) || t.r); if (e.length) { for (const q of e) stE.push(q); stTr.push(t); } }   // indice per stazione
+          if (!PG_SKIP.has(cc)) { const pv = pgVariant(k, t, stDn); if (pv) pgV.push(pv); }   // pagine dei treni
           const num = trnNum(t.n); if (num == null) continue; ntr++;
           (index[trnBucket(num)] || (index[trnBucket(num)] = [])).push([cc, k, t.n, t.nm[0], t.nm[t.nm.length - 1], t.tm[0], num]);
         }
@@ -427,6 +486,7 @@ async function main() {
       });
       console.log(cc, 'indice per stazione:', stTr.length, 'treni,', stNamesAll[cc].s.length, 'nomi,', bk.length, 'secchi');
     }
+    if (!ccErr && pgV.length) { pgAll[cc] = pgIndex(cc, pgV, day); console.log(cc, 'pagine dei treni:', Object.keys(pgAll[cc].out.reduce((m, b) => Object.assign(m, b.t), {})).length, 'nomi,', pgAll[cc].list.length, 'in elenco'); }
     if (means.length >= 50) { means.sort((a, b) => a - b); pct[cc] = Array.from({ length: 21 }, (_, i) => Math.round(10 * means[Math.min(means.length - 1, Math.floor((i / 20) * (means.length - 1)))]) / 10); }
     console.log(cc, 'treni del giorno', list ? list.length : '-', 'su', rows, '· in archivio con numero', ntr);
   }
@@ -437,6 +497,21 @@ async function main() {
     Object.assign(nm.c, stNamesAll); nm.day = day;
     if (up) bytes += await putShard('n/0', nm); else if (outDir) fs.writeFileSync(path.join(outDir, 'n-0.json'), JSON.stringify(nm));
     console.log('indice per stazione: paesi', Object.keys(stNamesAll).length, ', secchi scritti', stWrote);
+  }
+  // pagine dei treni: secchi dei paesi letti per intero e l'elenco per la sitemap (un paese non rifatto resta com'era)
+  if (Object.keys(pgAll).length) {
+    if (only.length === Object.keys(TRN_N).length) console.log('pagine dei treni: stesso treno in due paesi,', pgDedupe(pgAll), 'tolti dall\'elenco');
+    let pw = 0, tot = 0; const ml = { v: 1, day, c: {} };
+    if (up) { const old = await readShard('m/0').catch(() => null); if (old && old.c) ml.c = old.c; }
+    for (const cc of Object.keys(pgAll)) {
+      ml.c[cc] = pgAll[cc].list; tot += pgAll[cc].list.length;
+      await pool(6, pgAll[cc].out.map((b, i) => [b, i]), async ([b, i]) => {
+        if (up) { bytes += await putShard('p' + cc + '/' + i, b); pw++; }
+        else if (outDir) fs.writeFileSync(path.join(outDir, 'p' + cc + '-' + i + '.json'), JSON.stringify(b));
+      });
+    }
+    if (up) bytes += await putShard('m/0', ml); else if (outDir) fs.writeFileSync(path.join(outDir, 'm-0.json'), JSON.stringify(ml));
+    console.log('pagine dei treni: paesi', Object.keys(pgAll).length, ', in elenco', tot, ', secchi scritti', pw);
   }
   if (idxOnly) return;
   if (shardErr) console.log('ATTENZIONE:', shardErr, 'fette non lette o non scritte: indice di ricerca non riscritto');
@@ -458,5 +533,5 @@ async function main() {
     }
   }
 }
-module.exports = { stEntries, stIndex, stNames, fitHist, typeOf, zoneFinder, pip, dayFacts, summarizeFacts, weekRuns, catOf, perStop, numOf, trainsDay, trainsCh, merge, unmerge, dayNum };
+module.exports = { pgVariant, pgIndex, pgDedupe, pgListed, trnSlug, trnSB, TRN_PB, stEntries, stIndex, stNames, fitHist, typeOf, zoneFinder, pip, dayFacts, summarizeFacts, weekRuns, catOf, perStop, numOf, trainsDay, trainsCh, merge, unmerge, dayNum };
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
