@@ -349,7 +349,8 @@ function sgBuild(cc, trains, names, pos, home, day) {
     }
     const uniq = (a) => { const s2 = new Set(); return a.filter((q) => { const k2 = q[0] + '|' + q[3]; if (s2.has(k2)) return false; s2.add(k2); return true; }); };
     const meas = items.filter((q) => q[5] >= 5);
-    const e = { n: name, lat: Math.round(c.p[0] * 1e4) / 1e4, lon: Math.round(c.p[1] * 1e4) / 1e4, tr: seen.size, m, ok, sum, cx,
+    const e = { n: name, ids: c.ids.slice(0, 6), lat: Math.round(c.p[0] * 1e4) / 1e4, lon: Math.round(c.p[1] * 1e4) / 1e4, tr: seen.size, m, ok, sum, cx,   // ids: per le partenze dal vivo (js/station-board.js)
+     
       dst: [...dst.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map((q) => q[0]),
       worst: uniq(meas.slice().sort((a, b) => b[7] - a[7] || b[5] - a[5])).slice(0, 6).filter((q) => q[7] >= 1),
       best: uniq(meas.filter((q) => q[5] >= 8).sort((a, b) => b[6] / b[5] - a[6] / a[5] || a[7] - b[7] || b[5] - a[5])).slice(0, 6),
@@ -362,7 +363,7 @@ function sgBuild(cc, trains, names, pos, home, day) {
   // in elenco anche le più grandi del paese, se le soglie ne lasciano poche (archivi con pochi treni misurati)
   [...used.entries()].filter((q) => q[1].m >= SG_TOP_M).sort((a, b) => b[1].tr - a[1].tr).slice(0, SG_TOP).forEach((q) => { q[1].L = 1; });
   for (const [slug, e] of used) if (e.L) list.push([slug, e.n, e.tr]);
-  return { out, list: list.sort((a, b) => b[2] - a[2] || (a[0] < b[0] ? -1 : 1)), foreign, places, skip };
+  return { out, list: list.sort((a, b) => b[2] - a[2] || (a[0] < b[0] ? -1 : 1)), foreign, places, skip, used };
 }
 // nome di una stazione estera nel suo paese: la stazione con la pagina più vicina entro 500 m (per le pagine dei treni: «Zuerich Hb» → «Zürich HB»)
 function sgFix(all) {
@@ -380,6 +381,15 @@ function sgFix(all) {
     }
   }
   return { fix, n };
+}
+// destinazioni principali come collegamenti: [nome, paese, slug] quando la stazione ha una pagina (prima nel proprio paese, poi in un altro se il nome è unico)
+function sgLinks(all) {
+  const own = {}, glob = new Map(); let n = 0;
+  for (const cc of Object.keys(all)) { own[cc] = new Map(); for (const [slug, e] of all[cc].used || []) { own[cc].set(e.n, slug); const g = glob.get(e.n); glob.set(e.n, g === undefined ? [cc, slug] : null); } }
+  for (const cc of Object.keys(all)) for (const b of all[cc].out) for (const e of Object.values(b.t)) {
+    e.dst = e.dst.map((d) => { if (Array.isArray(d)) return d; const sl = own[cc].get(d); if (sl) { n++; return [d, cc, sl]; } const g = glob.get(d); if (g) { n++; return [d, g[0], g[1]]; } return d; });
+  }
+  return n;
 }
 // ---- curiosità e record per /stats (dal 24.11.2026): numeri di un giorno per paese, poi riassunti su 7 e 28 giorni (tt:factsraw → tt:facts) ----
 const catOf = (n) => { const s = String(n || ''), i = s.indexOf('|'); if (i > 0) return s.slice(0, i); const m = s.match(/^[A-Za-zÀ-ž]+/); return m ? m[0] : ''; };   // gestore se c'è, altrimenti la categoria (TGV, RE, AVE…)
@@ -599,6 +609,7 @@ async function main() {
   // pagine delle stazioni: secchi e elenco; poi i nomi delle stazioni estere nelle pagine dei treni
   if (Object.keys(sgAll).length) {
     const { fix, n } = sgFix(sgAll); let qw = 0, tot = 0; const sl = { v: 1, day, c: {} };
+    const nl = sgLinks(sgAll);   // dopo sgFix: i nomi esteri sono già quelli del loro paese
     if (up) { const old = await readShard('m/1').catch(() => null); if (old && old.c) sl.c = old.c; }
     for (const cc of Object.keys(sgAll)) {
       sl.c[cc] = sgAll[cc].list; tot += sgAll[cc].list.length;
@@ -611,6 +622,7 @@ async function main() {
         e.st = e.st.map((q, j) => (nm(j) ? [nm(j), q[1]] : q)); if (nm(0)) e.a = nm(0); if (nm(e.si.length - 1)) e.b = nm(e.si.length - 1);
       }
     }
+    console.log('pagine delle stazioni: destinazioni con collegamento', nl);
     if (up) bytes += await putShard('m/1', sl); else if (outDir) fs.writeFileSync(path.join(outDir, 'm-1.json'), JSON.stringify(sl));
     console.log('pagine delle stazioni: paesi', Object.keys(sgAll).length, ', in elenco', tot, ', nomi di stazioni estere corretti', n, ', secchi scritti', qw);
   }
@@ -650,5 +662,5 @@ async function main() {
     }
   }
 }
-module.exports = { sgBuild, sgFix, sgKm, pgOk, trnShow, pgVariant, pgIndex, pgDedupe, pgListed, trnSlug, trnSB, TRN_PB, stEntries, stIndex, stNames, fitHist, typeOf, zoneFinder, pip, dayFacts, summarizeFacts, weekRuns, catOf, perStop, numOf, trainsDay, trainsCh, merge, unmerge, dayNum };
+module.exports = { sgBuild, sgFix, sgLinks, sgKm, pgOk, trnShow, pgVariant, pgIndex, pgDedupe, pgListed, trnSlug, trnSB, TRN_PB, stEntries, stIndex, stNames, fitHist, typeOf, zoneFinder, pip, dayFacts, summarizeFacts, weekRuns, catOf, perStop, numOf, trainsDay, trainsCh, merge, unmerge, dayNum };
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
