@@ -251,7 +251,7 @@ function stNames(trains, extra = {}) {
 // la pagina mostra la variante principale (ha circolato negli ultimi 8 giorni, poi più corse misurate) e le altre come collegamenti.
 // Stesse regole di analyse in js/train.js: puntuale = al massimo 5 minuti all'arrivo al capolinea, soppresse fuori, anticipo = 0.
 // Niente Svizzera ed Estonia (il nome è la linea, non il treno) né Gran Bretagna (headcode ripetuti più volte al giorno).
-// trn/m/0 = { v: 1, day, c: { paese: [slug, …] } }: le pagine messe nella sitemap dei treni (pgListed).
+// trn/m/0 = { v: 2, day, c: { paese: [[slug, nome, partenza, arrivo], …] } }: le pagine in elenco (pgListed), per la sitemap dei treni e le pagine-elenco dei paesi.
 const PG_SKIP = new Set(['ch', 'uk', 'ee']), PG_MIN = 10;
 function pgVariant(k, t, dn) {
   if (!t.ids || t.ids.length < 2 || trnNum(t.n) == null) return null;
@@ -515,10 +515,10 @@ async function main() {
   // pagine dei treni: secchi dei paesi letti per intero e l'elenco per la sitemap (un paese non rifatto resta com'era)
   if (Object.keys(pgAll).length) {
     if (only.length === Object.keys(TRN_N).length) console.log('pagine dei treni: stesso treno in due paesi,', pgDedupe(pgAll), 'tolti dall\'elenco');
-    let pw = 0, tot = 0; const ml = { v: 1, day, c: {} };
+    let pw = 0, tot = 0; const ml = { v: 2, day, c: {} };   // v 2 (17.12.2026): voce = [slug, nome, partenza, arrivo], per le pagine-elenco dei paesi (/train/<paese>)
     if (up) { const old = await readShard('m/0').catch(() => null); if (old && old.c) ml.c = old.c; }
     for (const cc of Object.keys(pgAll)) {
-      ml.c[cc] = pgAll[cc].list; tot += pgAll[cc].list.length;
+      ml.c[cc] = pgAll[cc].list.map((sl) => { const e = pgAll[cc].out[trnSB(sl, TRN_PB)].t[sl]; return [sl, e.d || e.n, e.a, e.b]; }); tot += pgAll[cc].list.length;
       await pool(6, pgAll[cc].out.map((b, i) => [b, i]), async ([b, i]) => {
         if (up) { bytes += await putShard('p' + cc + '/' + i, b); pw++; }
         else if (outDir) fs.writeFileSync(path.join(outDir, 'p' + cc + '-' + i + '.json'), JSON.stringify(b));
