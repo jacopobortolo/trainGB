@@ -268,15 +268,23 @@ function pgVariant(k, t, dn) {
   return { k, n: t.n, a: nm(0), b: nm(L), ta: t.tm[0], tb: t.tm[L], ns: t.ids.length, okN, ok5, sum: Math.round(sum), max, maxDay, cx, first, last, mask, rec: last >= dn - 7 ? 1 : 0,
     ws: wa >= 1 ? ws : '', wa: wa >= 1 ? Math.round(wa * 10) / 10 : 0, st: t.ids.map((id, j) => [nm(j), t.tm[j]]) };
 }
+// nomi che sono una linea e non un treno: niente pagina (Germania: «ICE 42», «RB46», «S2» senza il numero del treno di DB OpenBoards; Norvegia: «FLY1»)
+function pgOk(cc, n) {
+  const s = String(n || '');
+  if (cc === 'de') return /\s\d+$/.test(s) && !/^(ICE|ECE|IC|EC|S|RE|RB|IRE|MEX|FEX|RS) ?\d+$/.test(s);
+  if (cc === 'no') return /\s\d+$/.test(s);
+  return true;
+}
 const pgListed = (e) => !!(e.rec && e.ld && e.okN >= PG_MIN);   // nella sitemap: lunga percorrenza, in circolazione, almeno 10 corse misurate
 function pgIndex(cc, vars, day) {
-  const by = new Map(); for (const v of vars) { const sl = trnSlug(trnShow(cc, v.n)); if (sl && sl.length > 1) (by.get(sl) || by.set(sl, []).get(sl)).push(v); }
+  const by = new Map(); for (const v of vars) { const sl = trnSlug(trnShow(cc, v.n)); if (sl && sl.length > 1 && pgOk(cc, v.n)) (by.get(sl) || by.set(sl, []).get(sl)).push(v); }
   const out = Array.from({ length: TRN_PB }, () => ({ v: 1, cc, day, t: {} })), list = [];
   for (const [slug, a] of by) {
     a.sort((p, q) => q.rec - p.rec || q.okN - p.okN || q.last - p.last || (p.k < q.k ? -1 : 1));
     const e = Object.assign({}, a[0], { d: trnShow(cc, a[0].n), ld: typeOf(cc, a[0].n) === 'ld' ? 1 : 0, o: a.slice(1).filter((v) => v.rec).slice(0, 8).map((v) => [v.k, v.a, v.b, v.ta, v.tb, v.okN, v.ok5]) });
+    e.L = pgListed(e) ? 1 : 0;   // L = in elenco: solo queste pagine sono indicizzabili (le altre hanno noindex)
     out[trnSB(slug, TRN_PB)].t[slug] = e;
-    if (pgListed(e)) list.push(slug);
+    if (e.L) list.push(slug);
   }
   return { out, list: list.sort() };
 }
@@ -292,7 +300,7 @@ function pgDedupe(all) {
     for (const cc of ord.slice(1)) {
       let c = 0; for (const x of names(E(cc))) if (tn.has(x)) c++;
       if (c < 2) continue;
-      E(cc).x = [top, slug]; all[cc].list = all[cc].list.filter((q) => q !== slug); n++;
+      E(cc).x = [top, slug]; E(cc).L = 0; all[cc].list = all[cc].list.filter((q) => q !== slug); n++;
     }
   }
   return n;
@@ -539,5 +547,5 @@ async function main() {
     }
   }
 }
-module.exports = { trnShow, pgVariant, pgIndex, pgDedupe, pgListed, trnSlug, trnSB, TRN_PB, stEntries, stIndex, stNames, fitHist, typeOf, zoneFinder, pip, dayFacts, summarizeFacts, weekRuns, catOf, perStop, numOf, trainsDay, trainsCh, merge, unmerge, dayNum };
+module.exports = { pgOk, trnShow, pgVariant, pgIndex, pgDedupe, pgListed, trnSlug, trnSB, TRN_PB, stEntries, stIndex, stNames, fitHist, typeOf, zoneFinder, pip, dayFacts, summarizeFacts, weekRuns, catOf, perStop, numOf, trainsDay, trainsCh, merge, unmerge, dayNum };
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
