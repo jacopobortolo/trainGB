@@ -28,11 +28,17 @@ function trnSlug(name) {   // indirizzo della pagina di un treno, /train/<paese>
   if (i >= 0) { const r = s.slice(i + 1); s = /^Tåg /.test(r) ? s.slice(0, i) + ' ' + r.slice(4) : r; }
   return s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ß/g, 'ss').replace(/[øØ]/g, 'o').replace(/[æÆ]/g, 'ae').replace(/[łŁ]/g, 'l').replace(/[đĐ]/g, 'd').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
 }
+function trnShow(cc, name) {   // nome del treno come lo si cerca: Germania «ICE 42 920» (linea e numero) → «ICE 920»; Polonia senza il nome ripetuto in maiuscolo («IC 3810/1 Malinowski MALINOWSKI»)
+  const s = String(name || '');
+  if (cc === 'de') { const m = s.match(/^(ICE|ECE|IC|EC)(?:\d+| \d+| IC| EC)? (\d+)$/); return m ? m[1] + ' ' + m[2] : s; }
+  if (cc === 'pl') return s.replace(/( [A-ZĄĆĘŁŃÓŚŹŻ.]{2,})+$/, '') || s;
+  return s;
+}
 /*/TRN*/
-  const T = { N: TRN_N, TZ: TRN_TZ, hm: trnHm, sid: trnSid, key: trnKey, shard: trnShard, num: trnNum, bucket: trnBucket, sb: trnSB, slug: trnSlug, PB: TRN_PB };
+  const T = { N: TRN_N, TZ: TRN_TZ, hm: trnHm, sid: trnSid, key: trnKey, shard: trnShard, num: trnNum, bucket: trnBucket, sb: trnSB, slug: trnSlug, show: trnShow, PB: TRN_PB };
   // link alla pagina del treno da una corsa della mappa: o/d = id delle fermate di partenza e arrivo, ms = partenza programmata
   T.url = (cc, o, d, ms, name, lang) => '/train?c=' + cc + '&k=' + encodeURIComponent(trnKey(o, trnHm(cc, ms), d)) + (name ? '&n=' + encodeURIComponent(name) : '') + (lang ? '&l=' + lang : '');
-  T.page = (cc, name, lang) => '/train/' + cc + '/' + trnSlug(name) + (lang ? '?l=' + lang : '');   // pagina del treno con indirizzo proprio (worker/train-page.js)
+  T.page = (cc, name, lang) => '/train/' + cc + '/' + trnSlug(trnShow(cc, name)) + (lang ? '?l=' + lang : '');   // pagina del treno con indirizzo proprio (worker/train-page.js)
   if (typeof window !== 'undefined') { window.TB = window.TB || {}; window.TB.trn = T; }
   if (typeof module !== 'undefined') module.exports = T;
 })();

@@ -43,6 +43,12 @@ function trnSlug(name) {   // indirizzo della pagina di un treno, /train/<paese>
   if (i >= 0) { const r = s.slice(i + 1); s = /^Tåg /.test(r) ? s.slice(0, i) + ' ' + r.slice(4) : r; }
   return s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ß/g, 'ss').replace(/[øØ]/g, 'o').replace(/[æÆ]/g, 'ae').replace(/[łŁ]/g, 'l').replace(/[đĐ]/g, 'd').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
 }
+function trnShow(cc, name) {   // nome del treno come lo si cerca: Germania «ICE 42 920» (linea e numero) → «ICE 920»; Polonia senza il nome ripetuto in maiuscolo («IC 3810/1 Malinowski MALINOWSKI»)
+  const s = String(name || '');
+  if (cc === 'de') { const m = s.match(/^(ICE|ECE|IC|EC)(?:\d+| \d+| IC| EC)? (\d+)$/); return m ? m[1] + ' ' + m[2] : s; }
+  if (cc === 'pl') return s.replace(/( [A-ZĄĆĘŁŃÓŚŹŻ.]{2,})+$/, '') || s;
+  return s;
+}
 /*/TRN*/
 const dayNum = (d) => Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8)) / 86400000;
 
@@ -264,11 +270,11 @@ function pgVariant(k, t, dn) {
 }
 const pgListed = (e) => !!(e.rec && e.ld && e.okN >= PG_MIN);   // nella sitemap: lunga percorrenza, in circolazione, almeno 10 corse misurate
 function pgIndex(cc, vars, day) {
-  const by = new Map(); for (const v of vars) { const sl = trnSlug(v.n); if (sl && sl.length > 1) (by.get(sl) || by.set(sl, []).get(sl)).push(v); }
+  const by = new Map(); for (const v of vars) { const sl = trnSlug(trnShow(cc, v.n)); if (sl && sl.length > 1) (by.get(sl) || by.set(sl, []).get(sl)).push(v); }
   const out = Array.from({ length: TRN_PB }, () => ({ v: 1, cc, day, t: {} })), list = [];
   for (const [slug, a] of by) {
     a.sort((p, q) => q.rec - p.rec || q.okN - p.okN || q.last - p.last || (p.k < q.k ? -1 : 1));
-    const e = Object.assign({}, a[0], { ld: typeOf(cc, a[0].n) === 'ld' ? 1 : 0, o: a.slice(1).filter((v) => v.rec).slice(0, 8).map((v) => [v.k, v.a, v.b, v.ta, v.tb, v.okN, v.ok5]) });
+    const e = Object.assign({}, a[0], { d: trnShow(cc, a[0].n), ld: typeOf(cc, a[0].n) === 'ld' ? 1 : 0, o: a.slice(1).filter((v) => v.rec).slice(0, 8).map((v) => [v.k, v.a, v.b, v.ta, v.tb, v.okN, v.ok5]) });
     out[trnSB(slug, TRN_PB)].t[slug] = e;
     if (pgListed(e)) list.push(slug);
   }
@@ -533,5 +539,5 @@ async function main() {
     }
   }
 }
-module.exports = { pgVariant, pgIndex, pgDedupe, pgListed, trnSlug, trnSB, TRN_PB, stEntries, stIndex, stNames, fitHist, typeOf, zoneFinder, pip, dayFacts, summarizeFacts, weekRuns, catOf, perStop, numOf, trainsDay, trainsCh, merge, unmerge, dayNum };
+module.exports = { trnShow, pgVariant, pgIndex, pgDedupe, pgListed, trnSlug, trnSB, TRN_PB, stEntries, stIndex, stNames, fitHist, typeOf, zoneFinder, pip, dayFacts, summarizeFacts, weekRuns, catOf, perStop, numOf, trainsDay, trainsCh, merge, unmerge, dayNum };
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
