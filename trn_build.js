@@ -57,6 +57,7 @@ const perStop = D.perStop;
 // Germania: l'orario di gtfs.de ha solo la linea («RE17»); il numero del treno arriva da DB OpenBoards (tools/de_rt.py) come terzo campo del valore nel registro
 function numOf(cc, r, reg) {
   if (cc === 'no') { const m = /^no:(VYG|GOA|SJN):ServiceJourney:(\d+)[-_]/.exec(String(r[0])); return m ? +m[2] : null; }   // Norvegia: il nome è la linea («F4»), il numero sta nel codice → «F4 601» (dal 25.11.2026)
+  if (cc === 'pt') { const m = /^(\d{1,6})$/.exec(String(r[0]).trim()); return m ? +m[1] : null; }   // Portogallo: il codice della corsa è il numero del treno CP («AP 120»; dal 17.12.2026), nel nome c'è solo la categoria
   if (cc !== 'de') return null;
   for (const k of D.keysOf(cc, r)) for (const [, v] of reg.get(k) || []) if (v && typeof v[2] === 'number' && v[2] > 0) return v[2];
   return null;
@@ -252,7 +253,7 @@ function stNames(trains, extra = {}) {
 // Stesse regole di analyse in js/train.js: puntuale = al massimo 5 minuti all'arrivo al capolinea, soppresse fuori, anticipo = 0.
 // Niente Svizzera ed Estonia (il nome è la linea, non il treno) né Gran Bretagna (headcode ripetuti più volte al giorno).
 // trn/m/0 = { v: 2, day, c: { paese: [[slug, nome, partenza, arrivo], …] } }: le pagine in elenco (pgListed), per la sitemap dei treni e le pagine-elenco dei paesi.
-const PG_SKIP = new Set(['ch', 'uk', 'ee']), PG_MIN = 10;
+const PG_SKIP = new Set(['ch', 'uk', 'ee']), PG_MIN = 10, PG_TOP = 150;   // PG_TOP: in elenco almeno i 150 treni più misurati di ogni paese
 function pgVariant(k, t, dn) {
   if (!t.ids || t.ids.length < 2 || trnNum(t.n) == null) return null;
   let okN = 0, ok5 = 0, sum = 0, max = null, maxDay = 0, cx = 0, first = 0, last = 0, mask = 0;
@@ -285,6 +286,11 @@ function pgIndex(cc, vars, day) {
     e.L = pgListed(e) ? 1 : 0;   // L = in elenco: solo queste pagine sono indicizzabili (le altre hanno noindex)
     out[trnSB(slug, TRN_PB)].t[slug] = e;
     if (e.L) list.push(slug);
+  }
+  // paesi con pochi treni a lunga percorrenza (Slovenia, Lettonia, Croazia: quasi solo regionali): in elenco anche i treni più misurati, fino a PG_TOP
+  if (list.length < PG_TOP) {
+    const more = []; for (const b of out) for (const [slug, e] of Object.entries(b.t)) if (!e.L && e.rec && e.okN >= PG_MIN) more.push([slug, e]);
+    more.sort((a, b) => b[1].okN - a[1].okN || (a[0] < b[0] ? -1 : 1)).slice(0, PG_TOP - list.length).forEach(([slug, e]) => { e.L = 1; list.push(slug); });
   }
   return { out, list: list.sort() };
 }
