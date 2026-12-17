@@ -266,7 +266,7 @@ function pgVariant(k, t, dn) {
   t.ids.forEach((id, j) => { const a = (t.a || {})[id] || []; let q = 0, n = 0; for (const m of a) { q += m[1]; n += m[2]; } if (n >= 2 && q / n > wa) { wa = q / n; ws = (t.nm || [])[j] || id; } });
   const L = t.ids.length - 1, nm = (j) => (t.nm || [])[j] || t.ids[j];
   return { k, n: t.n, a: nm(0), b: nm(L), ta: t.tm[0], tb: t.tm[L], ns: t.ids.length, okN, ok5, sum: Math.round(sum), max, maxDay, cx, first, last, mask, rec: last >= dn - 7 ? 1 : 0,
-    ws: wa >= 1 ? ws : '', wa: wa >= 1 ? Math.round(wa * 10) / 10 : 0, st: t.ids.map((id, j) => [nm(j), t.tm[j]]) };
+    ws: wa >= 1 ? ws : '', wa: wa >= 1 ? Math.round(wa * 10) / 10 : 0, st: t.ids.map((id, j) => [nm(j), t.tm[j]]), si: t.ids.slice() };   // si = id delle fermate: solo per sgFix, tolto prima di scrivere
 }
 // nomi che sono una linea e non un treno: niente pagina (Germania: «ICE 42», «RB46», «S2» senza il numero del treno di DB OpenBoards; Norvegia: «FLY1»)
 function pgOk(cc, n) {
@@ -305,6 +305,82 @@ function pgDedupe(all) {
   }
   return n;
 }
+// fermate svizzere con la posizione (data/ch-stops.txt: id senza «85»|nome|lat|lon|mezzi), per le pagine delle stazioni
+let CHS = null;
+async function chStops() {
+  if (CHS) return CHS;
+  const f = path.join(__dirname, '..', 'data', 'ch-stops.txt');
+  const txt = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : await (await get(SITE + '/data/ch-stops.txt')).text();
+  CHS = new Map(); for (const l of txt.split('\n')) { const p = l.split('|'); if (p.length >= 4 && isFinite(+p[2])) CHS.set('85' + p[0], [+p[2], +p[3]]); }
+  return CHS;
+}
+// ---- pagine delle stazioni (dal 17.12.2026): /station/<paese>/<slug>, worker/station-page.js ----
+// Una pagina per stazione VERA, non per nome: gli id con lo stesso nome valgono come una stazione solo se stanno entro 1,5 km; lo stesso nome in due posti
+// diversi («Hauptbahnhof» in Germania) NON ha pagina (nel dubbio niente). Una stazione che sta in un altro paese (Zürich HB nell'archivio italiano) non ha
+// pagina qui: ce l'ha nel suo paese, col nome di quel paese; senza posizione niente pagina.
+// trn/q<paese>/<secchio> = { v: 1, cc, day, t: { slug: voce } } (secchio = trnSB(slug, TRN_PB)); trn/m/1 = { v: 1, day, c: { paese: [[slug, nome, treni], …] } } = le pagine in elenco.
+// Numeri = arrivi misurati a quella stazione (stEntries: al massimo 5 minuti = puntuale, soppressi a parte), sui treni che hanno circolato negli ultimi 8 giorni.
+const SG_MIN_TR = 100, SG_MIN_M = 1000, SG_TOP = 150, SG_TOP_M = 300;   // in elenco: almeno 100 treni e 1000 arrivi misurati, oppure tra le 150 più grandi del paese (con almeno 300 arrivi)
+const SG_GENERIC = /^(hauptbahnhof|hbf|bahnhof|zob|busbahnhof|gare|station|stazione|centrale|centraal|centrum|centre|central|nord|sud|est|ovest|ost|west|sued)$/;   // nome senza la città (fonte tedesca): niente pagina
+const sgKm = (a, b) => { const dy = (a[0] - b[0]) * 111.2, dx = (a[1] - b[1]) * 111.2 * Math.cos((a[0] + b[0]) * 0.00872665); return Math.sqrt(dx * dx + dy * dy); };
+// trains = [{ n, k, dest, e: [[id, voce di stEntries], …] }], names = stNames(…) = [[nome, [id], treni]], pos = Map id → [lat, lon],
+// home(p) = 1 nel proprio paese, 0 in un altro, -1 in nessuno (costa, contorni semplificati: vale come proprio)
+function sgBuild(cc, trains, names, pos, home, day) {
+  const byId = new Map(); for (const t of trains) for (const [id, v] of t.e) (byId.get(id) || byId.set(id, []).get(id)).push([t, v]);
+  const out = Array.from({ length: TRN_PB }, () => ({ v: 1, cc, day, t: {} })), list = [], foreign = [], skip = { pos: 0, dup: 0, far: 0 }, used = new Map(), places = [];
+  for (const [name, ids] of names) {
+    const clusters = [];   // gli id dello stesso nome, a gruppi di 1,5 km
+    for (const id of ids) { const p = pos.get(id); if (!p || !isFinite(p[0]) || !isFinite(p[1]) || (!p[0] && !p[1])) continue; const c = clusters.find((q) => sgKm(q.p, p) <= 1.5); if (c) c.ids.push(id); else clusters.push({ p, ids: [id] }); }
+    if (!clusters.length) { skip.pos++; continue; }
+    if (clusters.length > 1) { skip.dup++; continue; }
+    const c = clusters[0], h = home(c.p);
+    if (h === 0) { foreign.push([c.ids, c.p, name]); skip.far++; continue; }
+    const slug = trnSlug(name); if (!slug || slug.length < 2) continue;
+    if (SG_GENERIC.test(slug)) { skip.gen = (skip.gen || 0) + 1; continue; }
+    const seen = new Map();   // un treno (chiave) una volta sola, anche se la stazione ha più id
+    for (const id of c.ids) for (const [t, v] of byId.get(id) || []) if (!seen.has(t.k)) seen.set(t.k, [t, v]);
+    let m = 0, ok = 0, sum = 0, cx = 0; const dst = new Map(), items = [];
+    for (const [t, v] of seen.values()) {
+      m += v[5]; ok += v[6]; sum += v[7]; cx += v[8];
+      const last = t.e[t.e.length - 1][0], ends = c.ids.includes(last);
+      if (!ends) dst.set(t.dest, (dst.get(t.dest) || 0) + v[9]);
+      const show = trnShow(cc, t.n), sl = !PG_SKIP.has(cc) && trnNum(t.n) != null && pgOk(cc, t.n) ? trnSlug(show) : '';
+      items.push([show, sl.length > 1 ? sl : '', t.k, ends ? '' : t.dest, ends ? v[4] : v[3], v[5], v[6], v[5] ? Math.round((10 * v[7]) / v[5]) / 10 : 0, v[9], ends ? 1 : 0]);
+    }
+    const uniq = (a) => { const s2 = new Set(); return a.filter((q) => { const k2 = q[0] + '|' + q[3]; if (s2.has(k2)) return false; s2.add(k2); return true; }); };
+    const meas = items.filter((q) => q[5] >= 5);
+    const e = { n: name, lat: Math.round(c.p[0] * 1e4) / 1e4, lon: Math.round(c.p[1] * 1e4) / 1e4, tr: seen.size, m, ok, sum, cx,
+      dst: [...dst.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map((q) => q[0]),
+      worst: uniq(meas.slice().sort((a, b) => b[7] - a[7] || b[5] - a[5])).slice(0, 6).filter((q) => q[7] >= 1),
+      best: uniq(meas.filter((q) => q[5] >= 8).sort((a, b) => b[6] / b[5] - a[6] / a[5] || a[7] - b[7] || b[5] - a[5])).slice(0, 6),
+      top: uniq(items.slice().sort((a, b) => b[8] - a[8])).slice(0, 30).sort((a, b) => (a[4] < b[4] ? -1 : a[4] > b[4] ? 1 : 0)) };
+    e.L = e.tr >= SG_MIN_TR && e.m >= SG_MIN_M ? 1 : 0;
+    const prev = used.get(slug);
+    if (prev && prev.tr >= e.tr) continue;   // due stazioni con lo stesso slug: resta la più grande
+    used.set(slug, e); out[trnSB(slug, TRN_PB)].t[slug] = e; places.push([c.p, name]);
+  }
+  // in elenco anche le più grandi del paese, se le soglie ne lasciano poche (archivi con pochi treni misurati)
+  [...used.entries()].filter((q) => q[1].m >= SG_TOP_M).sort((a, b) => b[1].tr - a[1].tr).slice(0, SG_TOP).forEach((q) => { q[1].L = 1; });
+  for (const [slug, e] of used) if (e.L) list.push([slug, e.n, e.tr]);
+  return { out, list: list.sort((a, b) => b[2] - a[2] || (a[0] < b[0] ? -1 : 1)), foreign, places, skip };
+}
+// nome di una stazione estera nel suo paese: la stazione con la pagina più vicina entro 500 m (per le pagine dei treni: «Zuerich Hb» → «Zürich HB»)
+function sgFix(all) {
+  const fix = {}; let n = 0;
+  for (const cc of Object.keys(all)) {
+    const m = (fix[cc] = new Map()), byName = new Map();
+    for (const [ids, p] of all[cc].foreign) {
+      let best = null;
+      for (const c2 of Object.keys(all)) if (c2 !== cc) for (const [q, name] of all[c2].places) { if (Math.abs(q[0] - p[0]) > 0.006 || Math.abs(q[1] - p[1]) > 0.01) continue; const d = sgKm(p, q); if (d <= 0.5 && (!best || d < best[0])) best = [d, name]; }
+      if (best) { for (const id of ids) m.set(id, best[1]); n++; }
+    }
+    for (const [ids, , name] of all[cc].foreign) { const nn = m.get(ids[0]); if (nn && nn !== name) byName.set(name, nn); }
+    if (byName.size) for (const b of all[cc].out) for (const e of Object.values(b.t)) {   // destinazioni e treni nelle pagine delle stazioni
+      e.dst = e.dst.map((d) => byName.get(d) || d); for (const k of ['worst', 'best', 'top']) for (const q of e[k]) if (byName.has(q[3])) q[3] = byName.get(q[3]);
+    }
+  }
+  return { fix, n };
+}
 // ---- curiosità e record per /stats (dal 24.11.2026): numeri di un giorno per paese, poi riassunti su 7 e 28 giorni (tt:factsraw → tt:facts) ----
 const catOf = (n) => { const s = String(n || ''), i = s.indexOf('|'); if (i > 0) return s.slice(0, i); const m = s.match(/^[A-Za-zÀ-ž]+/); return m ? m[0] : ''; };   // gestore se c'è, altrimenti la categoria (TGV, RE, AVE…)
 // Tipo di treno per la classifica dei paesi su /stats: 'ld' lunga percorrenza (alta velocità, intercity, notturni) o 'rg' regionali e suburbani.
@@ -335,12 +411,14 @@ function pip(x, y, r) { let c = false; for (let i = 0, j = r.length - 2; i < r.l
 function zoneFinder(zones, pos) {
   const Z = (zones || []).map((z) => { const rings = z.slice(2); let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const r of rings) for (let i = 0; i < r.length; i += 2) { x0 = Math.min(x0, r[i]); x1 = Math.max(x1, r[i]); y0 = Math.min(y0, r[i + 1]); y1 = Math.max(y1, r[i + 1]); } return { id: z[0], rings, bb: [x0, y0, x1, y1] }; });
   const memo = new Map();
-  return (id) => {
+  const pt = (p) => { if (p) for (const z of Z) { if (p[1] < z.bb[0] || p[1] > z.bb[2] || p[0] < z.bb[1] || p[0] > z.bb[3]) continue; if (z.rings.some((r) => pip(p[1], p[0], r))) return z.id; } return null; };
+  const fn = (id) => {
     if (memo.has(id)) return memo.get(id);
     const p = pos && pos.get(id); let hit = null;
     if (p) for (const z of Z) { if (p[1] < z.bb[0] || p[1] > z.bb[2] || p[0] < z.bb[1] || p[0] > z.bb[3]) continue; if (z.rings.some((r) => pip(p[1], p[0], r))) { hit = z.id; break; } }
     memo.set(id, hit); return hit;
   };
+  fn.pt = pt; return fn;   // fn(id) per una fermata, fn.pt([lat, lon]) per un punto
 }
 // un giorno di un paese: h = 24 ore di arrivo [corse, minuti, oltre 5]; op = per gestore o tipo [corse, minuti, oltre 5, soppresse];
 // st = fermate dove il ritardo cresce [id, nome, minuti guadagnati, passaggi, passaggi con +3 o più]; rg = per zona [passaggi, entro 5 min, minuti]
@@ -431,7 +509,7 @@ async function main() {
   const idxOnly = args.includes('--index-only'), outI = args.indexOf('--out'), outDir = outI >= 0 ? args[outI + 1] : '';
   const only = onlyI >= 0 ? args[onlyI + 1].split(',') : Object.keys(TRN_N);
   let chPos = null;
-  const index = {}, pgAll = {}, factsDay = {}, best = [], worst = [], pct = {}, dn = dayNum(day), stNamesAll = {}; let wrote = 0, bytes = 0, shardErr = 0, stWrote = 0;
+  const index = {}, pgAll = {}, sgAll = {}, factsDay = {}, best = [], worst = [], pct = {}, dn = dayNum(day), stNamesAll = {}; let wrote = 0, bytes = 0, shardErr = 0, stWrote = 0;
   // indice per stazione: «treni recenti» rispetto a ieri, anche quando si rifà un giorno vecchio (--redo), altrimenti tornerebbero le chiavi d'orario vecchie
   const stDn = Math.max(dn, dayNum(new Date(Date.now() - 86400000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Zurich' }).replace(/-/g, '')));
   const oldNames = up || idxOnly ? await readShard('n/0').catch(() => null) : null;   // B di ieri per paese
@@ -458,7 +536,7 @@ async function main() {
       } catch (e) { console.log(cc, 'zone:', e.message); }
       factsDay[cc] = dayFacts(list, names, zoneOf, cc);
     }
-    let ntr = 0; const means = [], stE = [], stTr = [], pgV = []; let ccErr = 0;
+    let ntr = 0; const means = [], stE = [], stTr = [], pgV = [], sgT = []; let ccErr = 0;
     const readAll = up || idxOnly;   // senza --upload né --index-only: prova in locale, fette vuote
     await pool(4, Array.from({ length: TRN_N[cc] }, (_, i) => i), async (sh) => {   // 4 fette alla volta (prima una: 9 minuti per tutto il giro)
       try {
@@ -478,7 +556,7 @@ async function main() {
             const m28 = []; for (let i = Math.max(0, dn - 27 - t.d0); i < t.f.length; i++) { const v = t.f[i]; if (v != null && v !== -999) m28.push(Math.max(0, v)); }
             if (m28.length >= 3) means.push(m28.reduce((a, v) => a + v, 0) / m28.length);
           }
-          { const e = stEntries(k, t, stDn, (hist.t && hist.t[k]) || t.r); if (e.length) { for (const q of e) stE.push(q); stTr.push(t); } }   // indice per stazione
+          { const e = stEntries(k, t, stDn, (hist.t && hist.t[k]) || t.r); if (e.length) { for (const q of e) stE.push(q); stTr.push(t); sgT.push({ n: t.n, k, dest: (t.nm || [])[t.ids.length - 1] || t.ids[t.ids.length - 1], e }); } }   // indice per stazione
           if (!PG_SKIP.has(cc)) { const pv = pgVariant(k, t, stDn); if (pv) pgV.push(pv); }   // pagine dei treni
           const num = trnNum(t.n); if (num == null) continue; ntr++;
           (index[trnBucket(num)] || (index[trnBucket(num)] = [])).push([cc, k, t.n, t.nm[0], t.nm[t.nm.length - 1], t.tm[0], num]);
@@ -498,6 +576,12 @@ async function main() {
         if (up) { bytes += await putShard('s' + cc + '/' + i, b); stWrote++; }
         else if (outDir) fs.writeFileSync(path.join(outDir, 's' + cc + '-' + i + '.json'), JSON.stringify(b));
       });
+      try {   // pagine delle stazioni
+        const R = await regions(), P = cc === 'ch' ? await chStops() : await D.stationsOf(cc), own = zoneFinder(R[cc], new Map()), oth = Object.keys(R).filter((c2) => c2 !== cc).map((c2) => zoneFinder(R[c2], new Map()));
+        const home = (p) => (own.pt(p) != null ? 1 : oth.some((z) => z.pt(p) != null) ? 0 : -1);
+        sgAll[cc] = sgBuild(cc, sgT, stNamesAll[cc].s, P, home, day);
+        console.log(cc, 'pagine delle stazioni:', sgAll[cc].places.length, 'stazioni,', sgAll[cc].list.length, 'in elenco; senza pagina:', JSON.stringify(sgAll[cc].skip));
+      } catch (e) { console.log(cc, 'pagine delle stazioni:', e.message); }
       console.log(cc, 'indice per stazione:', stTr.length, 'treni,', stNamesAll[cc].s.length, 'nomi,', bk.length, 'secchi');
     }
     if (!ccErr && pgV.length) { pgAll[cc] = pgIndex(cc, pgV, day); console.log(cc, 'pagine dei treni:', Object.keys(pgAll[cc].out.reduce((m, b) => Object.assign(m, b.t), {})).length, 'nomi,', pgAll[cc].list.length, 'in elenco'); }
@@ -512,6 +596,25 @@ async function main() {
     if (up) bytes += await putShard('n/0', nm); else if (outDir) fs.writeFileSync(path.join(outDir, 'n-0.json'), JSON.stringify(nm));
     console.log('indice per stazione: paesi', Object.keys(stNamesAll).length, ', secchi scritti', stWrote);
   }
+  // pagine delle stazioni: secchi e elenco; poi i nomi delle stazioni estere nelle pagine dei treni
+  if (Object.keys(sgAll).length) {
+    const { fix, n } = sgFix(sgAll); let qw = 0, tot = 0; const sl = { v: 1, day, c: {} };
+    if (up) { const old = await readShard('m/1').catch(() => null); if (old && old.c) sl.c = old.c; }
+    for (const cc of Object.keys(sgAll)) {
+      sl.c[cc] = sgAll[cc].list; tot += sgAll[cc].list.length;
+      await pool(6, sgAll[cc].out.map((b, i) => [b, i]), async ([b, i]) => {
+        if (up) { bytes += await putShard('q' + cc + '/' + i, b); qw++; }
+        else if (outDir) fs.writeFileSync(path.join(outDir, 'q' + cc + '-' + i + '.json'), JSON.stringify(b));
+      });
+      if (pgAll[cc] && fix[cc] && fix[cc].size) for (const b of pgAll[cc].out) for (const e of Object.values(b.t)) {   // «Zuerich Hb» → «Zürich HB»
+        if (!e.si) continue; const nm = (j) => fix[cc].get(e.si[j]);
+        e.st = e.st.map((q, j) => (nm(j) ? [nm(j), q[1]] : q)); if (nm(0)) e.a = nm(0); if (nm(e.si.length - 1)) e.b = nm(e.si.length - 1);
+      }
+    }
+    if (up) bytes += await putShard('m/1', sl); else if (outDir) fs.writeFileSync(path.join(outDir, 'm-1.json'), JSON.stringify(sl));
+    console.log('pagine delle stazioni: paesi', Object.keys(sgAll).length, ', in elenco', tot, ', nomi di stazioni estere corretti', n, ', secchi scritti', qw);
+  }
+  for (const cc of Object.keys(pgAll)) for (const b of pgAll[cc].out) for (const e of Object.values(b.t)) delete e.si;
   // pagine dei treni: secchi dei paesi letti per intero e l'elenco per la sitemap (un paese non rifatto resta com'era)
   if (Object.keys(pgAll).length) {
     if (only.length === Object.keys(TRN_N).length) console.log('pagine dei treni: stesso treno in due paesi,', pgDedupe(pgAll), 'tolti dall\'elenco');
@@ -547,5 +650,5 @@ async function main() {
     }
   }
 }
-module.exports = { pgOk, trnShow, pgVariant, pgIndex, pgDedupe, pgListed, trnSlug, trnSB, TRN_PB, stEntries, stIndex, stNames, fitHist, typeOf, zoneFinder, pip, dayFacts, summarizeFacts, weekRuns, catOf, perStop, numOf, trainsDay, trainsCh, merge, unmerge, dayNum };
+module.exports = { sgBuild, sgFix, sgKm, pgOk, trnShow, pgVariant, pgIndex, pgDedupe, pgListed, trnSlug, trnSB, TRN_PB, stEntries, stIndex, stNames, fitHist, typeOf, zoneFinder, pip, dayFacts, summarizeFacts, weekRuns, catOf, perStop, numOf, trainsDay, trainsCh, merge, unmerge, dayNum };
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
