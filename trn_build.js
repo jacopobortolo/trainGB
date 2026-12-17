@@ -370,12 +370,59 @@ function sgBuild(cc, trains, names, pos, home, day) {
     e.L = e.tr >= SG_MIN_TR && e.m >= SG_MIN_M ? 1 : 0;
     const prev = used.get(slug);
     if (prev && prev.tr >= e.tr) continue;   // due stazioni con lo stesso slug: resta la più grande
+    Object.defineProperty(e, '_seen', { value: seen, enumerable: false }); Object.defineProperty(e, '_p', { value: c.p, enumerable: false });   // per le pagine delle tratte (rtBuild), non finiscono nel JSON
     used.set(slug, e); out[trnSB(slug, TRN_PB)].t[slug] = e; places.push([c.p, name]);
   }
   // in elenco anche le più grandi del paese, se le soglie ne lasciano poche (archivi con pochi treni misurati)
   [...used.entries()].filter((q) => q[1].m >= SG_TOP_M).sort((a, b) => b[1].tr - a[1].tr).slice(0, SG_TOP).forEach((q) => { q[1].L = 1; });
   for (const [slug, e] of used) if (e.L) list.push([slug, e.n, e.tr]);
   return { out, list: list.sort((a, b) => b[2] - a[2] || (a[0] < b[0] ? -1 : 1)), foreign, places, skip, used };
+}
+// ---- pagine delle tratte (dal 18.12.2026): /route/<paese>/<slugA>--<slugB>, «Milano Centrale – Roma Termini», dalle voci delle stazioni in elenco ----
+// Una pagina per coppia di stazioni in elenco (ordine alfabetico degli slug; l'altro verso rimanda), con i treni diretti nei due versi: partenza da A,
+// arrivo a B, e i numeri DELL'ARRIVO a B (misurati, entro 5 minuti, ritardo medio, soppressi), le stesse voci delle pagine delle stazioni.
+// Scelte per paese le coppie con almeno RT_MIN treni diversi e almeno RT_KM km, per punteggio treni × log(1 + km), al massimo RT_MAX(paese).
+const RT_MIN = 6, RT_KM = 12, RT_LIST = 80;
+const RT_MAX = (nList) => Math.max(100, Math.min(2000, Math.round(nList * 2.5)));
+function rtBuild(cc, sg, day) {
+  const listed = [...sg.used.entries()].filter(([, e]) => e.L && e._seen);
+  const byTrain = new Map();
+  for (const [slug, e] of listed) for (const [t, v] of e._seen.values()) (byTrain.get(t.k) || byTrain.set(t.k, []).get(t.k)).push([slug, v, t, e]);
+  const pairs = new Map();
+  for (const arr of byTrain.values()) {
+    if (arr.length < 2) continue; arr.sort((p, q) => p[1][2] - q[1][2]);
+    for (let i = 0; i < arr.length; i++) for (let j = i + 1; j < arr.length; j++) {
+      const A = arr[i], B = arr[j]; if (A[0] === B[0]) continue;
+      const fw = A[0] < B[0], key = fw ? A[0] + '--' + B[0] : B[0] + '--' + A[0];
+      let p = pairs.get(key); if (!p) { const [x, y] = fw ? [A, B] : [B, A]; p = { x, y, km: sgKm(x[3]._p, y[3]._p), d: [[], []] }; pairs.set(key, p); }
+      p.d[fw ? 0 : 1].push([A[2], A[1], B[1]]);
+    }
+  }
+  const sel = [...pairs.entries()].map(([k, p]) => [k, p, new Set(p.d[0].concat(p.d[1]).map((q) => q[0].k)).size]).filter((q) => q[2] >= RT_MIN && q[1].km >= RT_KM)
+    .sort((a, b) => b[2] * Math.log1p(b[1].km) - a[2] * Math.log1p(a[1].km)).slice(0, RT_MAX(listed.length));
+  const out = Array.from({ length: TRN_PB }, () => ({ v: 1, cc, day, t: {} })), list = [], per = new Map();
+  for (const [key, p, n] of sel) {
+    const dirs = p.d.map((arr) => {
+      const m = new Map();
+      for (const [t, va, vb] of arr) {
+        const show = trnShow(cc, t.n), sl = !PG_SKIP.has(cc) && trnNum(t.n) != null && pgOk(cc, t.n) ? trnSlug(show) : '', dep = va[3], k2 = show + '|' + dep;
+        const q = m.get(k2); if (q) { q[5] += vb[5]; q[6] += vb[6]; q[7] += vb[7]; q[8] += vb[8]; q[9] += vb[9]; q[10] |= vb[10]; continue; }
+        m.set(k2, [show, sl.length > 1 ? sl : '', t.k, dep, vb[4], vb[5], vb[6], vb[7], vb[8], vb[9], vb[10]]);
+      }
+      // lo stesso treno con la partenza spostata di pochi minuti in alcuni giorni (FR 9601 alle 05:19 e alle 05:20): una riga, quella con più corse
+      const hm2 = (x) => +x.slice(0, 2) * 60 + +x.slice(2), rows2 = [...m.values()].sort((a, b) => b[9] - a[9]), kept = [];
+      for (const it of rows2) { const q = kept.find((z) => z[0] === it[0] && Math.abs(hm2(z[3]) - hm2(it[3])) <= 5); if (q) { for (const i of [5, 6, 7, 8, 9]) q[i] += it[i]; q[10] |= it[10]; } else kept.push(it); }
+      const tr = kept.sort((a, b) => (a[3] < b[3] ? -1 : a[3] > b[3] ? 1 : 0));
+      const mn = (it) => { const a = +it[3].slice(0, 2) * 60 + +it[3].slice(2), b = +it[4].slice(0, 2) * 60 + +it[4].slice(2); return (b - a + 1440) % 1440; };
+      let M = 0, ok = 0, sum = 0, cx = 0, fast = 0; for (const it of tr) { M += it[5]; ok += it[6]; sum += it[7]; cx += it[8]; const d = mn(it); if (d > 0 && (!fast || d < fast)) fast = d; }
+      return { m: M, ok, sum, cx, fast, n: tr.length, tr: tr.slice(0, RT_LIST) };
+    });
+    const e = { a: p.x[3].n, b: p.y[3].n, as: p.x[0], bs: p.y[0], km: Math.round(p.km), n: dirs[0].n + dirs[1].n, d: dirs };
+    out[trnSB(key, TRN_PB)].t[key] = e; list.push([key, e.a, e.b, e.n]);
+    for (const [me, other, ot] of [[p.x[3], p.y[3], p.y[0]], [p.y[3], p.x[3], p.x[0]]]) (per.get(me) || per.set(me, []).get(me)).push([key, other.n, n, ot]);
+  }
+  for (const [e, arr] of per) e.rt = arr.sort((a, b) => b[2] - a[2]).slice(0, 10).map((q) => [q[0], q[1]]);   // tratte dalla stazione, nella sua pagina
+  return { out, list: list.sort((a, b) => b[3] - a[3] || (a[0] < b[0] ? -1 : 1)), pairs: pairs.size };
 }
 // nome di una stazione estera nel suo paese: la stazione con la pagina più vicina entro 500 m (per le pagine dei treni: «Zuerich Hb» → «Zürich HB»)
 function sgFix(all) {
@@ -531,7 +578,7 @@ async function main() {
   const idxOnly = args.includes('--index-only'), outI = args.indexOf('--out'), outDir = outI >= 0 ? args[outI + 1] : '';
   const only = onlyI >= 0 ? args[onlyI + 1].split(',') : Object.keys(TRN_N);
   let chPos = null;
-  const index = {}, pgAll = {}, sgAll = {}, factsDay = {}, best = [], worst = [], pct = {}, dn = dayNum(day), stNamesAll = {}; let wrote = 0, bytes = 0, shardErr = 0, stWrote = 0;
+  const index = {}, pgAll = {}, sgAll = {}, rtAll = {}, factsDay = {}, best = [], worst = [], pct = {}, dn = dayNum(day), stNamesAll = {}; let wrote = 0, bytes = 0, shardErr = 0, stWrote = 0;
   // indice per stazione: «treni recenti» rispetto a ieri, anche quando si rifà un giorno vecchio (--redo), altrimenti tornerebbero le chiavi d'orario vecchie
   const stDn = Math.max(dn, dayNum(new Date(Date.now() - 86400000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Zurich' }).replace(/-/g, '')));
   const oldNames = up || idxOnly ? await readShard('n/0').catch(() => null) : null;   // B di ieri per paese
@@ -602,6 +649,7 @@ async function main() {
         const R = await regions(), P = cc === 'ch' ? await chStops() : await D.stationsOf(cc), own = zoneFinder(R[cc], new Map()), oth = Object.keys(R).filter((c2) => c2 !== cc).map((c2) => zoneFinder(R[c2], new Map()));
         const home = (p) => (own.pt(p) != null ? 1 : oth.some((z) => z.pt(p) != null) ? 0 : -1);
         sgAll[cc] = sgBuild(cc, sgT, stNamesAll[cc].s, P, home, day);
+        try { rtAll[cc] = rtBuild(cc, sgAll[cc], day); console.log(cc, 'pagine delle tratte:', rtAll[cc].list.length, 'su', rtAll[cc].pairs, 'coppie'); } catch (e2) { console.log(cc, 'pagine delle tratte:', e2.message); }
         console.log(cc, 'pagine delle stazioni:', sgAll[cc].places.length, 'stazioni,', sgAll[cc].list.length, 'in elenco; senza pagina:', JSON.stringify(sgAll[cc].skip));
       } catch (e) { console.log(cc, 'pagine delle stazioni:', e.message); }
       console.log(cc, 'indice per stazione:', stTr.length, 'treni,', stNamesAll[cc].s.length, 'nomi,', bk.length, 'secchi');
@@ -637,6 +685,20 @@ async function main() {
     console.log('pagine delle stazioni: destinazioni con collegamento', nl);
     if (up) bytes += await putShard('m/1', sl); else if (outDir) fs.writeFileSync(path.join(outDir, 'm-1.json'), JSON.stringify(sl));
     console.log('pagine delle stazioni: paesi', Object.keys(sgAll).length, ', in elenco', tot, ', nomi di stazioni estere corretti', n, ', secchi scritti', qw);
+  }
+  // pagine delle tratte: secchi e elenco (trn/r<paese>/<secchio>, trn/m/3)
+  if (Object.keys(rtAll).length) {
+    let rw = 0, tot = 0; const rl = { v: 1, day, c: {} };
+    if (up) { const old = await readShard('m/3').catch(() => null); if (old && old.c) rl.c = old.c; }
+    for (const cc of Object.keys(rtAll)) {
+      rl.c[cc] = rtAll[cc].list; tot += rtAll[cc].list.length;
+      await pool(6, rtAll[cc].out.map((b, i) => [b, i]), async ([b, i]) => {
+        if (up) { bytes += await putShard('r' + cc + '/' + i, b); rw++; }
+        else if (outDir) fs.writeFileSync(path.join(outDir, 'r' + cc + '-' + i + '.json'), JSON.stringify(b));
+      });
+    }
+    if (up) bytes += await putShard('m/3', rl); else if (outDir) fs.writeFileSync(path.join(outDir, 'm-3.json'), JSON.stringify(rl));
+    console.log('pagine delle tratte: paesi', Object.keys(rtAll).length, ', pagine', tot, ', secchi scritti', rw);
   }
   for (const cc of Object.keys(pgAll)) for (const b of pgAll[cc].out) for (const e of Object.values(b.t)) delete e.si;
   // pagine dei treni: secchi dei paesi letti per intero e l'elenco per la sitemap (un paese non rifatto resta com'era)
@@ -674,5 +736,5 @@ async function main() {
     }
   }
 }
-module.exports = { sgBuild, sgFix, sgLinks, sgKm, pgOk, trnShow, pgVariant, pgIndex, pgDedupe, pgListed, trnSlug, trnSB, TRN_PB, stEntries, stIndex, stNames, fitHist, typeOf, zoneFinder, pip, dayFacts, summarizeFacts, weekRuns, catOf, perStop, numOf, trainsDay, trainsCh, merge, unmerge, dayNum };
+module.exports = { rtBuild, sgBuild, sgFix, sgLinks, sgKm, pgOk, trnShow, pgVariant, pgIndex, pgDedupe, pgListed, trnSlug, trnSB, TRN_PB, stEntries, stIndex, stNames, fitHist, typeOf, zoneFinder, pip, dayFacts, summarizeFacts, weekRuns, catOf, perStop, numOf, trainsDay, trainsCh, merge, unmerge, dayNum };
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
