@@ -253,9 +253,14 @@ function stNames(trains, extra = {}) {
 // Stesse regole di analyse in js/train.js: puntuale = al massimo 5 minuti all'arrivo al capolinea, soppresse fuori, anticipo = 0.
 // Niente Svizzera ed Estonia (il nome è la linea, non il treno) né Gran Bretagna (headcode ripetuti più volte al giorno).
 // trn/m/0 = { v: 2, day, c: { paese: [[slug, nome, partenza, arrivo], …] } }: le pagine in elenco (pgListed), per la sitemap dei treni e le pagine-elenco dei paesi.
-const PG_SKIP = new Set(['ch', 'uk', 'ee']), PG_MIN = 10, PG_TOP = 150;   // PG_TOP: in elenco almeno i 150 treni più misurati di ogni paese
-function pgVariant(k, t, dn) {
-  if (!t.ids || t.ids.length < 2 || trnNum(t.n) == null) return null;
+const PG_SKIP = new Set(['ch']), PG_MIN = 10, PG_TOP = 150;   // PG_TOP: in elenco almeno i 150 treni più misurati di ogni paese
+// Gran Bretagna, Irlanda, Estonia (dal 17.12.2026): il nome non identifica il treno (headcode ripetuti, «rail», nome della linea): la pagina è per
+// ORARIO E TRATTA, «07:00 London Kings Cross → Edinburgh», slug «0700-london-kings-cross-edinburgh» (= la chiave del treno: partenza|ora|arrivo).
+// In elenco quelli di almeno 90 minuti (lunga percorrenza: per questi paesi la sigla non lo dice).
+const PG_TR = new Set(['uk', 'ie', 'ee']), PG_TR_MIN = 90;
+function pgVariant(k, t, dn, cc) {
+  const tr = PG_TR.has(cc);
+  if (!t.ids || t.ids.length < 2 || (!tr && trnNum(t.n) == null)) return null;
   let okN = 0, ok5 = 0, sum = 0, max = null, maxDay = 0, cx = 0, first = 0, last = 0, mask = 0;
   (t.f || []).forEach((v, i) => {
     if (v == null) return; const d = t.d0 + i; if (!first) first = d; last = d; mask |= 1 << new Date(d * 86400000).getUTCDay();
@@ -267,7 +272,8 @@ function pgVariant(k, t, dn) {
   t.ids.forEach((id, j) => { const a = (t.a || {})[id] || []; let q = 0, n = 0; for (const m of a) { q += m[1]; n += m[2]; } if (n >= 2 && q / n > wa) { wa = q / n; ws = (t.nm || [])[j] || id; } });
   const L = t.ids.length - 1, nm = (j) => (t.nm || [])[j] || t.ids[j];
   return { k, n: t.n, a: nm(0), b: nm(L), ta: t.tm[0], tb: t.tm[L], ns: t.ids.length, okN, ok5, sum: Math.round(sum), max, maxDay, cx, first, last, mask, rec: last >= dn - 7 ? 1 : 0,
-    ws: wa >= 1 ? ws : '', wa: wa >= 1 ? Math.round(wa * 10) / 10 : 0, st: t.ids.map((id, j) => [nm(j), t.tm[j]]), si: t.ids.slice() };   // si = id delle fermate: solo per sgFix, tolto prima di scrivere
+    ws: wa >= 1 ? ws : '', wa: wa >= 1 ? Math.round(wa * 10) / 10 : 0, st: t.ids.map((id, j) => [nm(j), t.tm[j]]), si: t.ids.slice(),
+    ...(tr ? { tr: 1, sl: trnSlug(t.tm[0] + ' ' + nm(0) + ' ' + nm(L)), dd: t.tm[0].slice(0, 2) + ':' + t.tm[0].slice(2) + ' ' + nm(0) + ' → ' + nm(L), dur: (mOf(t.tm[L]) - mOf(t.tm[0]) + 1440) % 1440 } : {}) };   // si = id delle fermate: solo per sgFix, tolto prima di scrivere
 }
 // nomi che sono una linea e non un treno: niente pagina (Germania: «ICE 42», «RB46», «S2» senza il numero del treno di DB OpenBoards; Norvegia: «FLY1»)
 function pgOk(cc, n) {
@@ -278,11 +284,11 @@ function pgOk(cc, n) {
 }
 const pgListed = (e) => !!(e.rec && e.ld && e.okN >= PG_MIN);   // nella sitemap: lunga percorrenza, in circolazione, almeno 10 corse misurate
 function pgIndex(cc, vars, day) {
-  const by = new Map(); for (const v of vars) { const sl = trnSlug(trnShow(cc, v.n)); if (sl && sl.length > 1 && pgOk(cc, v.n)) (by.get(sl) || by.set(sl, []).get(sl)).push(v); }
+  const by = new Map(); for (const v of vars) { const sl = v.sl || trnSlug(trnShow(cc, v.n)); if (sl && sl.length > 1 && (v.tr || pgOk(cc, v.n))) (by.get(sl) || by.set(sl, []).get(sl)).push(v); }
   const out = Array.from({ length: TRN_PB }, () => ({ v: 1, cc, day, t: {} })), list = [];
   for (const [slug, a] of by) {
     a.sort((p, q) => q.rec - p.rec || q.okN - p.okN || q.last - p.last || (p.k < q.k ? -1 : 1));
-    const e = Object.assign({}, a[0], { d: trnShow(cc, a[0].n), ld: typeOf(cc, a[0].n) === 'ld' ? 1 : 0, o: a.slice(1).filter((v) => v.rec).slice(0, 8).map((v) => [v.k, v.a, v.b, v.ta, v.tb, v.okN, v.ok5]) });
+    const e = Object.assign({}, a[0], { d: a[0].dd || trnShow(cc, a[0].n), ld: (a[0].tr ? a[0].dur >= PG_TR_MIN : typeOf(cc, a[0].n) === 'ld') ? 1 : 0, o: a.slice(1).filter((v) => v.rec).slice(0, 8).map((v) => [v.k, v.a, v.b, v.ta, v.tb, v.okN, v.ok5]) });
     e.L = pgListed(e) ? 1 : 0;   // L = in elenco: solo queste pagine sono indicizzabili (le altre hanno noindex)
     out[trnSB(slug, TRN_PB)].t[slug] = e;
     if (e.L) list.push(slug);
@@ -573,7 +579,7 @@ async function main() {
             if (m28.length >= 3) means.push(m28.reduce((a, v) => a + v, 0) / m28.length);
           }
           { const e = stEntries(k, t, stDn, (hist.t && hist.t[k]) || t.r); if (e.length) { for (const q of e) stE.push(q); stTr.push(t); sgT.push({ n: t.n, k, dest: (t.nm || [])[t.ids.length - 1] || t.ids[t.ids.length - 1], e }); } }   // indice per stazione
-          if (!PG_SKIP.has(cc)) { const pv = pgVariant(k, t, stDn); if (pv) pgV.push(pv); }   // pagine dei treni
+          if (!PG_SKIP.has(cc)) { const pv = pgVariant(k, t, stDn, cc); if (pv) pgV.push(pv); }   // pagine dei treni
           const num = trnNum(t.n); if (num == null) continue; ntr++;
           (index[trnBucket(num)] || (index[trnBucket(num)] = [])).push([cc, k, t.n, t.nm[0], t.nm[t.nm.length - 1], t.tm[0], num]);
         }
