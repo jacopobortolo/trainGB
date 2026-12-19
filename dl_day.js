@@ -294,6 +294,12 @@ function perStopReg(cc, r, reg, pos) {
 // del treno più corto: due fermate vicine non bastano (un railjet Salisburgo–Monaco e la S8 di Monaco passano negli stessi minuti da due stazioni della stessa cella).
 const xbSid = (s) => { s = String(s); const h = s.indexOf('#'); return h < 0 ? s : s.slice(0, h); };
 const xbCell = (p) => Math.round(p[0] / 0.05) + '|' + Math.round(p[1] / 0.05);
+// Una S-Bahn e un treno a lunga percorrenza non sono mai lo stesso treno, anche se fanno le stesse due fermate nello stesso minuto (RJ 88 e la S2 di Monaco
+// tra Ostbahnhof e Hauptbahnhof: 85 coppie false su 3308 il 18.12.2026). Stessa regola in sameTrain di js/eu-app.js.
+const xbLab = (n) => String(n == null ? '' : n).split('|').pop().trim();
+const xbIsS = (n) => /^(S ?\d|S-?Bahn)/i.test(xbLab(n));
+const xbIsL = (n) => /^(ICE|ICN|ICL|IC|ECE|EC|EN|NJ|RJX|RJ|TGV|THA|EST|FR|FA|FB|AVE|IR|FLX|ES|D|Eurostar|Railjet|Nightjet|OUIGO|Intercity)\b/i.test(xbLab(n));
+const xbOdd = (a, b) => (xbIsS(a) && xbIsL(b)) || (xbIsL(a) && xbIsS(b));
 function far(cs) {
   if (cs.length < 2) return false;
   if (cs.length >= 4) return true;
@@ -322,7 +328,7 @@ function matchPairs(rows, pos) {
       const seen = new Set();
       for (const m of e[1] === e[2] ? [e[1]] : [e[1], e[2]]) for (let d = -1; d <= 1; d++) for (const n of idx.get(e[0] + '|' + (m + d)) || []) if (n > x.n && all[n].cc !== x.cc && !seen.has(n)) { seen.add(n); (hit.get(n) || hit.set(n, []).get(n)).push(e[0]); }
     }
-    for (const [n, cs] of hit) if (far(cs) && cs.length >= 0.5 * Math.min(x.ev.length, all[n].ev.length)) { put(x, all[n]); put(all[n], x); }
+    for (const [n, cs] of hit) if (far(cs) && cs.length >= 0.5 * Math.min(x.ev.length, all[n].ev.length) && !xbOdd(x.r[2], all[n].r[2])) { put(x, all[n]); put(all[n], x); }
   }
   return out;
 }
@@ -464,6 +470,21 @@ async function dayData(ccs, day, dir, noreg) {
     }
     return null;
   };
+  /* Due archivi che danno per lo STESSO treno, alla stessa fermata, ritardi propri diversi di CLASH_MIN minuti o più: uno dei due è sbagliato e non si può
+   * sapere quale (il feed del paese in cui il treno sta per entrare scrive spesso uno 0 di comodo: ICE 146 del 18.12.2026, Paesi Bassi 0 e Germania +84),
+   * quindi quel treno resta SENZA DATO in tutti e due. Misura sul 18.12: 109 treni su 106'545. CLASH_MIN=0 (ambiente) = regola spenta. */
+  const CLASH_MIN = process.env.CLASH_MIN != null ? +process.env.CLASH_MIN : 10, ownDl = new Map();
+  const own = (cc, r) => { if (!ownDl.has(r)) { const q = S[cc]; ownDl.set(r, cc === 'ch' ? (q.last ? chStops(r, q.last) : null) : (q.reg ? perStop(cc, r, q.reg, GPS[cc] ? q.pos : null) : null)); } return ownDl.get(r); };
+  bor.clash = (cc, r) => {
+    const list = pairs.get(r), pa = S[cc] && S[cc].pos; if (!CLASH_MIN || !list || !pa) return false;
+    const da = own(cc, r); if (!da) return false;
+    for (const o of list) {
+      const s2 = S[o.cc]; if (!s2 || !s2.pos) continue; const db = own(o.cc, o.r); if (!db) continue;
+      const m = new Map(); for (let i = 4, j = 0; i + 2 < o.r.length; i += 3, j++) { const p = s2.pos.get(xbSid(o.r[i])); if (p && db[j] != null) m.set(xbCell(p) + '|' + Math.floor((o.r[3] + o.r[i + 1]) / 60), db[j]); }
+      for (let i = 4, j = 0; i + 2 < r.length; i += 3, j++) { const p = pa.get(xbSid(r[i])); if (!p || da[j] == null) continue; for (let d = -1; d <= 1; d++) { const v = m.get(xbCell(p) + '|' + (Math.floor((r[3] + r[i + 1]) / 60) + d)); if (v != null && Math.abs(v - da[j]) >= CLASH_MIN) return true; } }
+    }
+    return false;
+  };
   return { S, bor, pairs };
 }
 // Lo stesso treno negli orari di due paesi (Leo Express 414: Polonia e Cechia) sta una volta sola tra i ritardi più grandi: resta la voce col ritardo maggiore.
@@ -501,11 +522,12 @@ function joinUk(rows, reg) {
   return reg;
 }
 function summarize(cc, rows, reg, pos, bor) {
-  const s = [rows.length, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], top = []; let nx = 0, nb = 0;
+  const s = [rows.length, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], top = []; let nx = 0, nb = 0, nc = 0;
   if (cc === 'uk') joinUk(rows, reg);
   for (const r of rows) {
     if (!Array.isArray(r) || r.length < 10) continue;
     let f = finalOf(cc, r, reg, pos); if (f.x === 1) nx++;
+    if (f.d != null && bor && bor.clash && bor.clash(cc, r)) { nc++; continue; }   // due archivi in disaccordo: senza dato (non prende nemmeno il prestito)
     if (f.d == null && !f.c && bor) { const b = bor(cc, r); if (b) { f = { d: b.d, c: false, seen: true, x: 3 }; nb++; } }   // treno di confine senza dato: dal paese vicino
     if (f.c) { s[2]++; continue; }
     if (f.d == null) continue;
@@ -513,7 +535,7 @@ function summarize(cc, rows, reg, pos, bor) {
     add(s, top, f.d, [cc, String(r[2] || '').replace(/^[^|]*\|/, ''), String(r[1] || '')], keyOf(cc, r));
     if (top.length > n0) ROWOF.set(top[n0], r);
   }
-  return { s, top, nx, nb };
+  return { s, top, nx, nb, nc };
 }
 // Svizzera: orario del giorno (/api/live/tt/<giorno>?c=2: trips [linea, categoria, destinazione, trip_id, fermate]) e registro degli arrivi
 //  (righe JSON ["trip_id|AAAAMMGG", ora del feed, soppressa, [[stop_sequence, ritardo di arrivo in s], …]]): ritardo = quello dell'ultima fermata nell'ultimo stato
@@ -585,12 +607,12 @@ async function main() {
   const day = args.find((a) => /^\d{8}$/.test(a)) || dateIn(Date.now() - 86400000, 'Europe/Zurich').replace(/-/g, '');
   const res = {}, top = [], onlyI = args.indexOf('--only'), noreg = args.includes('--noreg');   // --only uk --noreg: prova di un paese senza il registro (non carica)
   const ccs = onlyI >= 0 ? args[onlyI + 1].split(',') : CC, DAY = await dayData(ccs, day, dir, noreg);   // prima tutto in memoria: servono le copie dei treni di confine negli altri paesi
-  let nbor = 0;
+  let nbor = 0, nclash = 0;
   for (const cc of ccs) {
     try {
       const q = DAY.S[cc]; if (q.err) throw q.err;
       const x = cc === 'ch' ? summarizeCh(q.tt, q.text, day) : summarize(cc, q.rows, q.reg, GPS[cc] ? q.pos : null, DAY.bor);
-      nbor += x.nb || 0;
+      nbor += x.nb || 0; nclash += x.nc || 0;
       // meno del 15 % dei treni dell'orario con un dato = orario o feed rotti quel giorno (23.11: Spagna 6 su 3267, Irlanda e Grecia 0): il paese non entra, numeri sbagliati no
       if (!usable(x.s)) { console.log(cc, 'escluso: solo', x.s[1] + x.s[2], 'treni con un dato su', x.s[0]); continue; }
       res[cc] = x.s; top.push(...x.top);
@@ -601,7 +623,7 @@ async function main() {
   top.sort((a, b) => b[3] - a[3]);
   const top1 = dedupeTop(top, DAY.pairs); if (top1.length < top.length) console.log('ritardi più grandi: tolti', top.length - top1.length, 'doppioni di confine'); top.length = 0; top.push(...top1);
   const tot = Object.values(res).reduce((a, s) => [a[0] + s[0], a[1] + s[1], a[2] + s[10]], [0, 0, 0]);
-  console.log('totale: corse', tot[0], 'con ritardo', tot[1], 'minuti', tot[2], '| treni di confine col ritardo dal paese vicino', nbor);
+  console.log('totale: corse', tot[0], 'con ritardo', tot[1], 'minuti', tot[2], '| treni di confine col ritardo dal paese vicino', nbor, '| senza dato perché due archivi dissentono', nclash);
   if (!args.includes('--upload') || onlyI >= 0 || noreg) return;
   if (!KEY) throw new Error('manca SOCIAL_CRON_KEY');
   if (Object.keys(res).length < 10 || tot[1] < 5000) throw new Error('troppo pochi dati, non carico');
