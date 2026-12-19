@@ -64,16 +64,17 @@ function numOf(cc, r, reg) {
 }
 // tutti i treni di un giorno, formato comune: [{ k, sh, n, ids, tm, f, c, dl }]
 function trainsDay(cc, rows, reg, pos, bor) {
-  const out = [];
+  const out = [], nod = []; trainsDay.nod = nod;   // nod: treni dell'orario del giorno rimasti senza dato
   if (cc === 'uk') D.joinUk(rows, reg);   // bacheche + istantanea oraria, in ordine di tempo (tools/dl_day.js)
   for (const r of rows) {   // Svezia: fermate norvegesi della linea di Narvik già tolte da realRows (tools/dl_day.js)
     if (!Array.isArray(r) || r.length < 10) continue;
     let fin = D.finalOf(cc, r, reg, pos), bdl = null;
     if (fin.d == null && !fin.c && bor) { const b = bor(cc, r); if (b) { fin = { d: b.d, c: false }; bdl = b.dl; } }   // treno di confine senza dato: ritardo a ogni fermata dalla copia nel paese vicino (tools/dl_day.js)
-    if (fin.d == null && !fin.c) continue;   // nessun dato: non entra
+    const nodata = fin.d == null && !fin.c;   // nessun dato: non entra (ma la chiave serve alla pulizia: trainsDay.nod)
     const ids = [], tm = [], td = [];
     for (let i = 4; i + 2 < r.length; i += 3) { ids.push(trnSid(r[i])); tm.push(trnHm(cc, (r[3] + (i === 4 ? r[i + 2] : r[i + 1])) * 1000)); td.push(trnHm(cc, (r[3] + r[i + 2]) * 1000)); }
     const o = ids[0], d = ids[ids.length - 1];
+    if (nodata) { nod.push({ k: trnKey(o, tm[0], d), sh: trnShard(cc, o, d) }); continue; }
     let n = String(r[2] || ''); const jn = numOf(cc, r, reg); if (jn && trnNum(n) !== jn) n += ' ' + jn;   // «RE17 10429»: si cerca per numero
     // all'ultima fermata vale il ritardo all'arrivo (anche i dati comunicati subito dopo l'arrivo, come in dl_day.js): prima l'ultima fermata mostrava
     // l'ultima previsione prima del passaggio (REG 12590 del 23.11: +15 a Roma Termini, arrivo +13)
@@ -134,16 +135,16 @@ function unmerge(shard, dn, mon, hist) {
 // unisce i treni del giorno a una fetta dell'archivio (funzione pura: provata in tests/run.js)
 // final = passaggio di mezzogiorno (dal 25.11.2026): un giorno entrato di notte come provvisorio (shard.prov) viene tolto e rimesso con i dati completi
 // hist = memoria lunga della fetta (trn/h<paese>/<fetta>): stesso formato di r, 180 giorni; facoltativa (senza, come prima del 15.12.2026)
-function merge(shard, list, day, final = true, redo = false, hist = null) {   // redo: rifà anche un giorno definitivo (correzioni a mano dei dati, --redo)
+function merge(shard, list, day, final = true, redo = false, hist = null, nod = []) {   // redo: rifà anche un giorno definitivo (correzioni a mano dei dati, --redo)
   const dn = dayNum(day), mon = +day.slice(0, 6);
   shard.prov = shard.prov || [];
   const H = hist ? hist.t || (hist.t = {}) : null;
   if (H) for (const [k, t] of Object.entries(shard.t)) if (!H[k] && t.r && t.r.length) H[k] = t.r.map((q) => q.slice());   // primo giro: la memoria lunga parte dalle corse recenti (14 giorni)
-  // PURGE_LOST=1 con --redo (pulizia dopo una correzione delle regole, 19.12.2026: treni tolti dal feed molto prima dell'arrivo, vedi GONE_MS in dl_day.js):
-  // un treno che nel giorno rifatto perde il dato che aveva lo aveva per una regola che non vale più, ed è così ogni giorno (dipende da come la fonte lo
-  // pubblica): esce dallo storico per intero, anche i giorni che non si possono rifare. Se in una fetta ne sparisce più del 5 % non si tocca niente (registro o orario non letti).
-  const purge = redo && process.env.PURGE_LOST === '1' && shard.days.includes(dn);
-  const had = purge ? Object.keys(shard.t).filter((k) => { const t = shard.t[k], v = t.f[dn - t.d0]; return v != null && v !== -999; }) : [];
+  // PURGE_LOST=1 con --redo (pulizia dopo una correzione delle regole, 19.12.2026: GONE_MS e BOR_CARRY in dl_day.js). nod = treni dell'orario di QUESTO
+  // giorno rimasti senza dato. Uno di loro che nello storico ha ancora dei valori li aveva per una regola che non vale più: la prima volta si segna («bl»),
+  // e al giorno rifatto successivo esce dallo storico per intero se non ha di nuovo un dato (anche se quel giorno non circola). Un treno con il dato perde
+  // il segno. Se i treni così sono più di un quarto della fetta non si tocca niente (registro o orario non letti).
+  const purge = redo && process.env.PURGE_LOST === '1';
   if (shard.days.includes(dn)) {   // giorno già elaborato: le medie per fermata non vanno contate due volte
     if (!final || !(redo || shard.prov.includes(dn))) return false;
     unmerge(shard, dn, mon, hist);
@@ -180,11 +181,16 @@ function merge(shard, list, day, final = true, redo = false, hist = null) {   //
     }
   }
   if (purge) {
-    const lost = had.filter((k) => !seen.has(k) && shard.t[k]);
-    if (lost.length > Math.max(3, had.length * 0.05)) console.log('pulizia saltata: persi', lost.length, 'treni su', had.length);
-    else for (const k of lost) { delete shard.t[k]; if (H) delete H[k]; merge.purged = (merge.purged || 0) + 1; }
-    // i treni segnati («bl») da un giro di pulizia precedente e che oggi non circolano: fuori anche loro
-    for (const [k, t] of Object.entries(shard.t)) if (t.bl && t.bl !== dn && !seen.has(k)) { delete shard.t[k]; if (H) delete H[k]; merge.purged = (merge.purged || 0) + 1; }
+    // con il treno escono le sue varianti d'orario più vecchie (stesso nome, stessa partenza e stesso arrivo, altra ora: la chiave di prima del cambio d'orario)
+    const drop = (k) => { const t0 = shard.t[k]; if (!t0) return; const sig = (t) => t.n + '|' + t.ids[0] + '|' + t.ids[t.ids.length - 1], g = sig(t0);
+      for (const [k2, t2] of Object.entries(shard.t)) if (k2 === k || (sig(t2) === g && !seen.has(k2))) { delete shard.t[k2]; if (H) delete H[k2]; merge.purged = (merge.purged || 0) + 1; } };
+    const cand = [...new Set(nod)].filter((k) => !seen.has(k) && shard.t[k] && shard.t[k].f.some((v) => v != null && v !== -999));
+    if (cand.length > Math.max(3, Object.keys(shard.t).length * 0.25)) console.log('pulizia saltata: senza dato', cand.length, 'treni su', Object.keys(shard.t).length);
+    else {
+      for (const k of seen) if (shard.t[k]) delete shard.t[k].bl;
+      for (const [k, t] of Object.entries(shard.t)) if (t.bl && t.bl !== dn && !seen.has(k)) drop(k);
+      for (const k of cand) if (shard.t[k]) { shard.t[k].bl = dn; merge.marked = (merge.marked || 0) + 1; }
+    }
   }
   for (const [k, t] of Object.entries(shard.t)) {   // fuori dalla finestra di 180 giorni
     const cut = dn - KEEP + 1;
@@ -556,7 +562,7 @@ const EXTRA_NAMES = { uk: { BDS: 'Bond Street', TCR: 'Tottenham Court Road', WWC
 // nomi delle fermate (js/<paese>-stations.js «id|nome|lat|lon»)
 async function namesOf(cc) {
   const f = path.join(__dirname, '..', 'js', cc + '-stations.js');
-  const js = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : await (await get(SITE + '/js/' + cc + '-stations.js')).text();
+  const js = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : await (await get(SITE + '/js/' + cc + '-stations.js?x=' + Math.floor(Date.now() / 3600000))).text();   // ?x: il dominio tiene i js in cache 4 ore (i nomi corretti il 19.12 arrivavano vecchi)
   const m = new Map(), body = (/=\s*"([\s\S]*)"/.exec(js) || [])[1] || '';
   for (const l of body.split('\\n')) { const p = l.split('|'); if (p.length >= 4) m.set(p[0], p[1]); }
   for (const [id, nm] of Object.entries(EXTRA_NAMES[cc] || {})) if (!m.has(id)) m.set(id, nm);
@@ -596,11 +602,12 @@ async function main() {
   const oldNames = up || idxOnly ? await readShard('n/0').catch(() => null) : null;   // B di ieri per paese
   const DAY = idxOnly ? { S: {} } : await D.dayData(only, day, dir, false);   // prima tutto in memoria: servono le copie dei treni di confine negli altri paesi
   for (const cc of only) {
-    let list = null, names = new Map(), rows = 0;
+    let list = null, names = new Map(), rows = 0, nodL = [];
     if (!idxOnly) try {
       const q = DAY.S[cc]; if (q.err) throw q.err;
       const tt = q.tt;
       list = cc === 'ch' ? trainsCh(tt, q.text, day) : trainsDay(cc, q.rows, q.reg, cc === 'gr' || cc === 'ee' ? q.pos : null, DAY.bor);
+      if (cc !== 'ch') nodL = trainsDay.nod || [];
       rows = cc === 'ch' ? (tt.trips || []).filter((t) => t[1] !== 'BAT').length : q.rows.length;
       // meno del 15 % dei treni con un dato = orario o feed rotti quel giorno (come in dl_day.js): quel giorno non entra
       if (!D.usable([rows, list.length, 0])) { console.log(cc, 'escluso: solo', list.length, 'treni con un dato su', rows); list = null; }
@@ -609,6 +616,7 @@ async function main() {
     } catch (e) { console.log(cc, 'saltato:', e.message); }
     // anche un paese saltato oggi resta nell'indice di ricerca: le sue fette si leggono comunque
     const by = new Map(); for (const x of list || []) (by.get(x.sh) || by.set(x.sh, []).get(x.sh)).push(x);
+    const nodBy = new Map(); for (const x of nodL) (nodBy.get(x.sh) || nodBy.set(x.sh, []).get(x.sh)).push(x.k);
     if (list) {
       let zoneOf = null;
       try {
@@ -624,7 +632,7 @@ async function main() {
         const name = cc + '/' + sh;
         const [shard0, hist0] = readAll ? await Promise.all([readShard(name), readShard('h' + name)]) : [null, null];
         const shard = shard0 || { v: 1, cc, days: [], t: {} }, hist = hist0 || { v: 1, cc, t: {} };
-        const changed = list ? merge(shard, by.get(sh) || [], day, final, redo, hist) : false;
+        const changed = list ? merge(shard, by.get(sh) || [], day, final, redo, hist, nodBy.get(sh) || []) : false;
         for (const [k, t] of Object.entries(shard.t)) {
           if (changed) t.nm = t.ids.map((id, j) => names.get(id) || t.nm[j] || id);
           { // treni della settimana (almeno 5 corse negli ultimi 7 giorni) e ritardo medio di ogni treno negli ultimi 28 giorni (almeno 3 corse) per «batte il …%»
