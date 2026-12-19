@@ -640,7 +640,7 @@ async function main() {
           { const e = stEntries(k, t, stDn, (hist.t && hist.t[k]) || t.r); if (e.length) { for (const q of e) stE.push(q); stTr.push(t); sgT.push({ n: t.n, k, dest: (t.nm || [])[t.ids.length - 1] || t.ids[t.ids.length - 1], e }); } }   // indice per stazione
           if (!PG_SKIP.has(cc)) { const pv = pgVariant(k, t, stDn, cc); if (pv) pgV.push(pv); }   // pagine dei treni
           const num = trnNum(t.n); if (num == null) continue; ntr++;
-          (index[trnBucket(num)] || (index[trnBucket(num)] = [])).push([cc, k, t.n, t.nm[0], t.nm[t.nm.length - 1], t.tm[0], num]);
+          (index[trnBucket(num)] || (index[trnBucket(num)] = [])).push([cc, k, t.n, t.nm[0], t.nm[t.nm.length - 1], t.tm[0], num, t.d0 + t.f.length - 1]);   // ottavo campo: ultimo giorno con una corsa (la ricerca tiene la variante più recente)
         }
         if (up && changed) {
           bytes += await putShard(name, shard); wrote++;
