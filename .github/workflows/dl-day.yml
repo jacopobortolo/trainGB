@@ -9,6 +9,7 @@ on:
       day: { description: 'day AAAAMMGG (default: yesterday)', required: false, default: '' }
       final: { description: '1 = final pass (redo the provisional day); redo = also redo a final day (after fixing data by hand)', required: false, default: '' }
       index_only: { description: '1 = only rebuild the station index of railpulse.ch/train from the stored history (no new day)', required: false, default: '' }
+      drop: { description: 'trains to remove from the history, one by one: cc~key,cc~key (use with index_only = 1)', required: false, default: '' }
 concurrency:
   group: dl-day
   cancel-in-progress: false
@@ -38,3 +39,4 @@ jobs:
         if: always()
         env:
           SOCIAL_CRON_KEY: ${{ secrets.SOCIAL_CRON_KEY }}
+          DROP_KEYS: ${{ inputs.drop }}

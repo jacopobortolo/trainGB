@@ -602,6 +602,7 @@ async function main() {
   const day = args.find((a) => /^\d{8}$/.test(a)) || new Date(Date.now() - 86400000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Zurich' }).replace(/-/g, '');
   const up = args.includes('--upload'), final = args.includes('--final') || args.includes('--redo'), redo = args.includes('--redo'); if (up && !KEY) throw new Error('manca SOCIAL_CRON_KEY');
   // --index-only: nessun giorno nuovo; legge le fette pubbliche e rifà solo l'indice per stazione e l'elenco dei nomi (con --upload li carica, con --out <cartella> li scrive su disco)
+  const DROPS = String(process.env.DROP_KEYS || '').split(',').map((x) => x.trim()).filter(Boolean).map((x) => [x.slice(0, x.indexOf('~')), x.slice(x.indexOf('~') + 1)]);
   const idxOnly = args.includes('--index-only'), outI = args.indexOf('--out'), outDir = outI >= 0 ? args[outI + 1] : '';
   const only = onlyI >= 0 ? args[onlyI + 1].split(',') : Object.keys(TRN_N);
   let chPos = null;
@@ -642,6 +643,8 @@ async function main() {
         const [shard0, hist0] = readAll ? await Promise.all([readShard(name), readShard('h' + name)]) : [null, null];
         const shard = shard0 || { v: 1, cc, days: [], t: {} }, hist = hist0 || { v: 1, cc, t: {} };
         const changed = list ? merge(shard, by.get(sh) || [], day, final, redo, hist, nodBy.get(sh) || []) : false;
+        // DROP_KEYS="dk~chiave,it~chiave" (ambiente): toglie per intero dallo storico i treni indicati, uno per uno (dati sbagliati che non si possono rifare)
+        let dropped = false; for (const d of DROPS) if (d[0] === cc && shard.t[d[1]]) { delete shard.t[d[1]]; if (hist.t) delete hist.t[d[1]]; dropped = true; console.log('tolto dallo storico:', cc, d[1]); }
         for (const [k, t] of Object.entries(shard.t)) {
           if (changed) t.nm = t.ids.map((id, j) => names.get(id) || t.nm[j] || id);
           { // treni della settimana (almeno 5 corse negli ultimi 7 giorni) e ritardo medio di ogni treno negli ultimi 28 giorni (almeno 3 corse) per «batte il …%»
@@ -659,7 +662,7 @@ async function main() {
           const num = trnNum(t.n); if (num == null) continue; ntr++;
           (index[trnBucket(num)] || (index[trnBucket(num)] = [])).push([cc, k, t.n, t.nm[0], t.nm[t.nm.length - 1], t.tm[0], num, t.d0 + t.f.length - 1]);   // ottavo campo: ultimo giorno con una corsa (la ricerca tiene la variante più recente)
         }
-        if (up && changed) {
+        if (up && (changed || dropped)) {
           bytes += await putShard(name, shard); wrote++;
           const cut = fitHist(hist); if (cut) console.log(name, 'memoria lunga ridotta: giorni dal', new Date(cut * 86400000).toISOString().slice(0, 10));
           bytes += await putShard('h' + name, hist); wrote++;
