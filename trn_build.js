@@ -251,6 +251,32 @@ function stIndex(cc, entries, day, prevB) {
 }
 // elenco dei nomi per la ricerca: fermate con lo stesso nome unite (Svizzera, Germania: più id per una stazione), ordine per numero di treni
 // Il nome di una fermata è quello più frequente tra i treni che la servono (nomi vecchi rimasti per posizione in alcuni treni non contano).
+/* La stessa stazione in più archivi (München Hbf nell'orario tedesco, «München Hauptbahnhof» in quello austriaco, «Munich» in quello francese) = un LUOGO:
+ * sesto campo delle voci dell'elenco dei nomi = numero del luogo (0 = solo in questo archivio). Due voci sono lo stesso luogo se stanno entro 300 m e sono
+ * di archivi diversi, oppure hanno lo stesso nome. Serve alla ricerca tra due stazioni di /train: un elenco solo per tutti i paesi, treni cercati in ogni
+ * archivio che ha tutte e due le stazioni. c = { paese: { s: [voci] } }, posAll = { paese: Map id → [lat, lon] }; un paese non rifatto in questo giro
+ * (senza posizioni) tiene i numeri che aveva (old), e allora i paesi rifatti riprendono i loro per nome. */
+function stPlaces(c, posAll, old) {
+  const full = Object.keys(c).every((cc) => posAll[cc]);
+  if (!full) {
+    for (const cc of Object.keys(c)) { if (!posAll[cc]) continue; const o = new Map(((old && old[cc] && old[cc].s) || []).map((z) => [z[0], z[5] || 0])); for (const z of c[cc].s) { while (z.length < 5) z.push(0); z[5] = o.get(z[0]) || 0; } }
+    return 0;
+  }
+  const pts = [];
+  for (const cc of Object.keys(c)) for (const z of c[cc].s) { while (z.length < 5) z.push(0); z[5] = 0; const p = posAll[cc].get(z[1][0]); if (p && isFinite(p[0]) && isFinite(p[1]) && (p[0] || p[1])) pts.push({ z, cc, p, nm: String(z[0]).toLowerCase() }); }
+  const par = pts.map((_, i) => i), find = (i) => { while (par[i] !== i) { par[i] = par[par[i]]; i = par[i]; } return i; };
+  const grid = new Map(), key = (a, b) => a + '|' + b, cell = (p) => [Math.floor(p[0] / 0.004), Math.floor(p[1] / 0.006)];
+  pts.forEach((q, i) => { const [a, b] = cell(q.p), k = key(a, b); (grid.get(k) || grid.set(k, []).get(k)).push(i); });
+  pts.forEach((q, i) => { const [a, b] = cell(q.p);
+    for (let da = -1; da <= 1; da++) for (let db = -1; db <= 1; db++) for (const j of grid.get(key(a + da, b + db)) || []) {
+      if (j <= i) continue; const r = pts[j];
+      if ((q.cc !== r.cc || q.nm === r.nm) && sgKm(q.p, r.p) <= 0.3) par[find(i)] = find(j);
+    } });
+  const size = new Map(); pts.forEach((_, i) => { const r = find(i); size.set(r, (size.get(r) || 0) + 1); });
+  const num = new Map(); let n = 0;
+  pts.forEach((q, i) => { const r = find(i); if (size.get(r) < 2) return; if (!num.has(r)) num.set(r, ++n); q.z[5] = num.get(r); });
+  return n;
+}
 function stNames(trains, extra = {}, cc) {   // con cc: quarto campo = treni a lunga percorrenza che fermano lì (la ricerca li pesa di più)
   const votes = new Map();
   for (const t of trains) { const ld = cc && typeOf(cc, t.n) === 'ld'; (t.ids || []).forEach((id, j) => {
@@ -606,7 +632,7 @@ async function main() {
   const idxOnly = args.includes('--index-only'), outI = args.indexOf('--out'), outDir = outI >= 0 ? args[outI + 1] : '';
   const only = onlyI >= 0 ? args[onlyI + 1].split(',') : Object.keys(TRN_N);
   let chPos = null;
-  const index = {}, pgAll = {}, sgAll = {}, rtAll = {}, factsDay = {}, best = [], worst = [], pct = {}, dn = dayNum(day), stNamesAll = {}; let wrote = 0, bytes = 0, shardErr = 0, stWrote = 0;
+  const index = {}, pgAll = {}, sgAll = {}, rtAll = {}, factsDay = {}, best = [], worst = [], pct = {}, dn = dayNum(day), stNamesAll = {}, posAll = {}; let wrote = 0, bytes = 0, shardErr = 0, stWrote = 0;
   // indice per stazione: «treni recenti» rispetto a ieri, anche quando si rifà un giorno vecchio (--redo), altrimenti tornerebbero le chiavi d'orario vecchie
   const stDn = Math.max(dn, dayNum(new Date(Date.now() - 86400000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Zurich' }).replace(/-/g, '')));
   const oldNames = up || idxOnly ? await readShard('n/0').catch(() => null) : null;   // B di ieri per paese
@@ -680,6 +706,7 @@ async function main() {
       try {   // pagine delle stazioni
         const R = await regions(), P = cc === 'ch' ? await chStops() : await D.stationsOf(cc), own = zoneFinder(R[cc], new Map()), oth = Object.keys(R).filter((c2) => c2 !== cc).map((c2) => zoneFinder(R[c2], new Map()));
         const home = (p) => (own.pt(p) != null ? 1 : oth.some((z) => z.pt(p) != null) ? 0 : -1);
+        posAll[cc] = P;
         // elenco dei nomi: quinto campo = paese in cui la stazione STA, se non è quello dell'archivio (Kyiv nell'orario polacco compariva come «Polonia»)
         { const occ = Object.keys(R).filter((c2) => c2 !== cc), O = await outlines().catch(() => null); for (const z of stNamesAll[cc].s) { const p = P.get(z[1][0]); if (!p || own.pt(p) != null) continue; const i = oth.findIndex((f) => f.pt(p) != null); let c2 = i >= 0 ? occ[i] : null; if (!c2 && O) c2 = Object.keys(O).find((c) => c !== cc && !R[c] && O[c].some((r) => pip(p[1], p[0], r))) || null; if (c2) { while (z.length < 4) z.push(0); z[4] = c2; } } }
         sgAll[cc] = sgBuild(cc, sgT, stNamesAll[cc].s, P, home, day);
@@ -697,6 +724,7 @@ async function main() {
     let nm = { v: 1, day, c: {} };
     if (up && oldNames && oldNames.c) nm.c = oldNames.c;
     Object.assign(nm.c, stNamesAll); nm.day = day;
+    stPlaces(nm.c, posAll, oldNames && oldNames.c);
     if (up) bytes += await putShard('n/0', nm); else if (outDir) fs.writeFileSync(path.join(outDir, 'n-0.json'), JSON.stringify(nm));
     console.log('indice per stazione: paesi', Object.keys(stNamesAll).length, ', secchi scritti', stWrote);
   }
@@ -770,5 +798,5 @@ async function main() {
     }
   }
 }
-module.exports = { rtBuild, sgBuild, sgFix, sgLinks, sgKm, pgOk, trnShow, pgVariant, pgIndex, pgDedupe, pgListed, trnSlug, trnSB, TRN_PB, stEntries, stIndex, stNames, fitHist, typeOf, zoneFinder, pip, dayFacts, summarizeFacts, weekRuns, catOf, perStop, numOf, trainsDay, trainsCh, merge, unmerge, dayNum };
+module.exports = { rtBuild, sgBuild, sgFix, sgLinks, sgKm, pgOk, trnShow, pgVariant, pgIndex, pgDedupe, pgListed, trnSlug, trnSB, TRN_PB, stEntries, stIndex, stNames, stPlaces, fitHist, typeOf, zoneFinder, pip, dayFacts, summarizeFacts, weekRuns, catOf, perStop, numOf, trainsDay, trainsCh, merge, unmerge, dayNum };
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
