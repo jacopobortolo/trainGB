@@ -139,9 +139,9 @@ function merge(shard, list, day, final = true, redo = false, hist = null) {   //
   shard.prov = shard.prov || [];
   const H = hist ? hist.t || (hist.t = {}) : null;
   if (H) for (const [k, t] of Object.entries(shard.t)) if (!H[k] && t.r && t.r.length) H[k] = t.r.map((q) => q.slice());   // primo giro: la memoria lunga parte dalle corse recenti (14 giorni)
-  // PURGE_LOST=1 con --redo (pulizia dopo una correzione delle regole, 19.12.2026: ritardo del paese vicino portato fino al capolinea): un treno che in
-  // DUE giorni rifatti perde il dato che aveva (prima segnato con «bl», poi tolto) aveva solo valori che la regola nuova non dà più: esce dallo storico
-  // per intero, anche i giorni che non si possono rifare. Se in una fetta ne sparisce più del 5 % non si tocca niente (registro o orario non letti).
+  // PURGE_LOST=1 con --redo (pulizia dopo una correzione delle regole, 19.12.2026: treni tolti dal feed molto prima dell'arrivo, vedi GONE_MS in dl_day.js):
+  // un treno che nel giorno rifatto perde il dato che aveva lo aveva per una regola che non vale più, ed è così ogni giorno (dipende da come la fonte lo
+  // pubblica): esce dallo storico per intero, anche i giorni che non si possono rifare. Se in una fetta ne sparisce più del 5 % non si tocca niente (registro o orario non letti).
   const purge = redo && process.env.PURGE_LOST === '1' && shard.days.includes(dn);
   const had = purge ? Object.keys(shard.t).filter((k) => { const t = shard.t[k], v = t.f[dn - t.d0]; return v != null && v !== -999; }) : [];
   if (shard.days.includes(dn)) {   // giorno già elaborato: le medie per fermata non vanno contate due volte
@@ -182,7 +182,9 @@ function merge(shard, list, day, final = true, redo = false, hist = null) {   //
   if (purge) {
     const lost = had.filter((k) => !seen.has(k) && shard.t[k]);
     if (lost.length > Math.max(3, had.length * 0.05)) console.log('pulizia saltata: persi', lost.length, 'treni su', had.length);
-    else for (const k of lost) { const t = shard.t[k]; if (t.bl && t.bl !== dn) { delete shard.t[k]; if (H) delete H[k]; merge.purged = (merge.purged || 0) + 1; } else { t.bl = dn; merge.marked = (merge.marked || 0) + 1; } }
+    else for (const k of lost) { delete shard.t[k]; if (H) delete H[k]; merge.purged = (merge.purged || 0) + 1; }
+    // i treni segnati («bl») da un giro di pulizia precedente e che oggi non circolano: fuori anche loro
+    for (const [k, t] of Object.entries(shard.t)) if (t.bl && t.bl !== dn && !seen.has(k)) { delete shard.t[k]; if (H) delete H[k]; merge.purged = (merge.purged || 0) + 1; }
   }
   for (const [k, t] of Object.entries(shard.t)) {   // fuori dalla finestra di 180 giorni
     const cut = dn - KEEP + 1;
