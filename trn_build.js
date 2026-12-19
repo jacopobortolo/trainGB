@@ -493,6 +493,15 @@ async function regions() {
   REG = JSON.parse(js.slice(js.indexOf('{', js.indexOf('TB_EUREG')), js.lastIndexOf('};') + 1));
   return REG;
 }
+// contorni di tutti i paesi d'Europa (js/eu-outlines.js: paese → anelli [lon, lat, …]): per i paesi senza zone in eu-regions (Ucraina, Lituania, Serbia…)
+let OUTL = null;
+async function outlines() {
+  if (OUTL) return OUTL;
+  const f = path.join(__dirname, '..', 'js', 'eu-outlines.js');
+  const js = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : await (await get(SITE + '/js/eu-outlines.js')).text();
+  OUTL = JSON.parse(js.slice(js.indexOf('{', js.indexOf('TB_EUOUT')), js.lastIndexOf('}') + 1));
+  return OUTL;
+}
 function pip(x, y, r) { let c = false; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) { const xi = r[i], yi = r[i + 1], xj = r[j], yj = r[j + 1]; if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c; } return c; }
 // funzione id fermata → id zona (o null) per un paese; pos = id → [lat, lon]
 function zoneFinder(zones, pos) {
@@ -668,6 +677,8 @@ async function main() {
       try {   // pagine delle stazioni
         const R = await regions(), P = cc === 'ch' ? await chStops() : await D.stationsOf(cc), own = zoneFinder(R[cc], new Map()), oth = Object.keys(R).filter((c2) => c2 !== cc).map((c2) => zoneFinder(R[c2], new Map()));
         const home = (p) => (own.pt(p) != null ? 1 : oth.some((z) => z.pt(p) != null) ? 0 : -1);
+        // elenco dei nomi: quinto campo = paese in cui la stazione STA, se non è quello dell'archivio (Kyiv nell'orario polacco compariva come «Polonia»)
+        { const occ = Object.keys(R).filter((c2) => c2 !== cc), O = await outlines().catch(() => null); for (const z of stNamesAll[cc].s) { const p = P.get(z[1][0]); if (!p || own.pt(p) != null) continue; const i = oth.findIndex((f) => f.pt(p) != null); let c2 = i >= 0 ? occ[i] : null; if (!c2 && O) c2 = Object.keys(O).find((c) => c !== cc && !R[c] && O[c].some((r) => pip(p[1], p[0], r))) || null; if (c2) { while (z.length < 4) z.push(0); z[4] = c2; } } }
         sgAll[cc] = sgBuild(cc, sgT, stNamesAll[cc].s, P, home, day);
         try { rtAll[cc] = rtBuild(cc, sgAll[cc], day); console.log(cc, 'pagine delle tratte:', rtAll[cc].list.length, 'su', rtAll[cc].pairs, 'coppie'); } catch (e2) { console.log(cc, 'pagine delle tratte:', e2.message); }
         console.log(cc, 'pagine delle stazioni:', sgAll[cc].places.length, 'stazioni,', sgAll[cc].list.length, 'in elenco; senza pagina:', JSON.stringify(sgAll[cc].skip));
