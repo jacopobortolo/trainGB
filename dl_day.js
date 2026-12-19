@@ -225,19 +225,23 @@ function winEv(ev, dep0) {
   const rest = i ? ev.slice(i) : ev;
   return pre && pre[1] ? [[dep0 - 3600000, pre[1]]].concat(rest) : rest;
 }
+// Un treno TOLTO dal feed («-» nel registro) e mai più rivisto: l'ultimo ritardo letto vale ancora per GONE_MS, non oltre. Lo Snälltåget 307 Stoccolma–Amburgo
+// stava nel feed danese solo prima della partenza (previsione +4) e ne usciva appena partito: quel +4 diventava il ritardo all'arrivo ad Amburgo, 11 ore dopo,
+// mentre il treno arrivava con +77 (segnalazione di Seat61, 19.12.2026). GONE_MS=0 (ambiente) = regola di prima, per misurare la differenza.
+const GONE_MS = process.env.GONE_MS != null ? +process.env.GONE_MS : 90 * 60000;
 function finalReg(cc, r, reg, pos) {
   if (reg.exact) { const x = exactOf(r, reg.exact); if (x) return { d: x.d, c: x.c, seen: true, x: 1 }; }
   if (cc === 'no' && reg.noq) { const m = noStops(r, reg), last = r[r.length - 3]; if (m && m.has(last)) return { d: m.get(last), c: false, seen: true, x: 1 }; }   // arrivo reale al capolinea
   const dep0 = (r[3] + r[6]) * 1000, arr = (r[3] + r[r.length - 2]) * 1000;
-  let d = null, canc = false, seen = false;
+  let d = null, canc = false, seen = false, gone = 0;
   for (const k of keysOf(cc, r)) {
     const ev0 = reg.get(k); if (!ev0) continue;
     const ev = winEv(ev0, dep0);
     for (const [t, v] of ev) {
       if (t < dep0 - 3600000) continue;
       if (t > arr + Math.max(0, d || 0) * 60000 + 900000) break;   // dopo l'arrivo (previsto con l'ultimo ritardo noto) non conta più
-      if (!v) continue;
-      seen = true;
+      if (!v) { gone = t; continue; }
+      gone = 0; seen = true;
       if (v[1] === 'C') { canc = true; continue; }
       const m = delayOf(cc, r, v, t, pos); if (m != null) { d = m; canc = false; }
     }
@@ -245,6 +249,7 @@ function finalReg(cc, r, reg, pos) {
   }
   // L'ULTIMO stato vale (dal 26.11.2026): un treno letto «in orario» prima della partenza e poi soppresso è soppresso (prima contava come arrivato in orario:
   // in Polonia 9 soppressi contati contro ~70 nel feed); un ritardo arrivato DOPO la soppressione la annulla, come prima.
+  if (GONE_MS && d != null && gone && gone < arr - GONE_MS) d = null;   // uscito dal feed troppo prima dell'arrivo: il ritardo all'arrivo non lo sappiamo
   return { d: canc ? null : d, c: canc, seen };
 }
 // ritardo (minuti) a ogni fermata di una corsa del formato comune; null dove non c'è ancora nessun dato
@@ -267,17 +272,18 @@ function perStopReg(cc, r, reg, pos) {
   for (const k of keysOf(cc, r)) {
     const ev0 = reg.get(k); if (!ev0) continue;
     const ev = winEv(ev0, dep0);
-    const dl = new Array(n).fill(null); let cur = null, e = 0, seen = false;
+    const dl = new Array(n).fill(null); let cur = null, e = 0, seen = false, gone = 0;
     for (let j = 0; j < n; j++) {
       const i = 4 + 3 * j, sched = (r[3] + (j === 0 ? r[i + 2] : r[i + 1])) * 1000;
       const lim = sched + Math.max(0, cur || 0) * 60000 + 120000;   // passaggio previsto (con il ritardo noto) + 2 minuti
       while (e < ev.length && ev[e][0] <= lim) {
         const [t, v] = ev[e++];
-        if (t < dep0 - 3600000 || !v) continue;
-        seen = true; if (v[1] === 'C') continue;
+        if (t < dep0 - 3600000) continue;
+        if (!v) { gone = t; continue; }
+        gone = 0; seen = true; if (v[1] === 'C') continue;
         const m = delayOf(cc, r, v, t, pos); if (m != null) cur = m;
       }
-      dl[j] = cur;
+      dl[j] = GONE_MS && gone && gone < sched - GONE_MS ? null : cur;   // tolto dal feed da troppo tempo: a questa fermata non lo sappiamo
     }
     if (seen) return dl;
   }
@@ -438,7 +444,6 @@ async function dayData(ccs, day, dir, noreg) {
   const rows = {}, pos = {};
   for (const cc of ccs) if (!XB_NO[cc] && S[cc].rows && S[cc].pos) { rows[cc] = S[cc].rows; pos[cc] = S[cc].pos; }
   const pairs = Object.keys(rows).length > 1 ? matchPairs(rows, pos) : new Map();
-  const BOR_CARRY = 30 * 60;
   const bor = (cc, r) => {
     const list = pairs.get(r), pa = S[cc] && S[cc].pos; if (!list || !pa || cc === 'ch') return null;
     for (const o of list) {
@@ -446,15 +451,13 @@ async function dayData(ccs, day, dir, noreg) {
       const dlB = o.cc === 'ch' ? chStops(o.r, s2.last) : perStop(o.cc, o.r, s2.reg, GPS[o.cc] ? s2.pos : null); if (!dlB || dlB.every((v) => v == null)) continue;
       const m = new Map();   // «cella|minuto» della copia → ritardo lì
       for (let i = 4, j = 0; i + 2 < o.r.length; i += 3, j++) { const p = s2.pos.get(xbSid(o.r[i])); if (!p || dlB[j] == null) continue; const c = xbCell(p); m.set(c + '|' + Math.floor((o.r[3] + o.r[i + 1]) / 60), dlB[j]); m.set(c + '|' + Math.floor((o.r[3] + o.r[i + 2]) / 60), dlB[j]); }
-      const n = Math.floor((r.length - 4) / 3), dl = new Array(n).fill(null); let cur = null, curT = 0;
+      const n = Math.floor((r.length - 4) / 3), dl = new Array(n).fill(null); let cur = null;
       for (let i = 4, j = 0; j < n; i += 3, j++) {
         const p = pa.get(xbSid(r[i]));
-        if (p) { const c = xbCell(p); for (const t of [r[3] + r[i + 1], r[3] + r[i + 2]]) for (let d = -1; d <= 1; d++) { const v = m.get(c + '|' + (Math.floor(t / 60) + d)); if (v != null) { cur = v; curT = t; } } }
-        // dopo l'ultima fermata in comune l'ultimo ritardo noto vale solo per BOR_CARRY secondi d'orario: oltre non lo sappiamo. Prima valeva fino al capolinea:
-        // lo Snälltåget 307 Stoccolma–Amburgo risultava +4 ad Amburgo (il ritardo di Malmö, ultima fermata svedese) mentre arrivava con +77 (Seat61, 19.12.2026)
-        dl[j] = cur != null && r[3] + r[i + 1] - curT <= BOR_CARRY ? cur : null;
+        if (p) { const c = xbCell(p); for (const t of [r[3] + r[i + 1], r[3] + r[i + 2]]) for (let d = -1; d <= 1; d++) { const v = m.get(c + '|' + (Math.floor(t / 60) + d)); if (v != null) cur = v; } }
+        dl[j] = cur;   // dopo l'ultima fermata in comune vale l'ultimo ritardo noto (stima)
       }
-      if (dl[n - 1] != null) return { d: dl[n - 1], dl, from: o.cc };   // senza il ritardo all'arrivo il prestito non vale: il treno resta senza dato
+      if (cur != null) return { d: cur, dl, from: o.cc };
     }
     return null;
   };
