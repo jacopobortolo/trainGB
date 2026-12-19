@@ -38,4 +38,3 @@ jobs:
         if: always()
         env:
           SOCIAL_CRON_KEY: ${{ secrets.SOCIAL_CRON_KEY }}
-          PURGE_LOST: ${{ inputs.final == 'redo' && '1' || '' }}   # with redo: a train that loses its value on two redone days leaves the history (trn_build.js, merge)
