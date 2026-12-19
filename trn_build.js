@@ -233,16 +233,16 @@ function stIndex(cc, entries, day, prevB) {
 }
 // elenco dei nomi per la ricerca: fermate con lo stesso nome unite (Svizzera, Germania: più id per una stazione), ordine per numero di treni
 // Il nome di una fermata è quello più frequente tra i treni che la servono (nomi vecchi rimasti per posizione in alcuni treni non contano).
-function stNames(trains, extra = {}) {
+function stNames(trains, extra = {}, cc) {   // con cc: quarto campo = treni a lunga percorrenza che fermano lì (la ricerca li pesa di più)
   const votes = new Map();
-  for (const t of trains) (t.ids || []).forEach((id, j) => {
+  for (const t of trains) { const ld = cc && typeOf(cc, t.n) === 'ld'; (t.ids || []).forEach((id, j) => {
     let nm = String((t.nm || [])[j] || '').trim(); if (!nm || nm === id) nm = extra[id] || id; v = votes.get(id) || votes.set(id, { n: 0, c: new Map() }).get(id);
-    v.n++; v.c.set(nm, (v.c.get(nm) || 0) + 1);
-  });
+    v.n++; v.c.set(nm, (v.c.get(nm) || 0) + 1); if (ld) v.ld = (v.ld || 0) + 1;
+  }); }
   const m = new Map();
   for (const [id, v] of votes) {
     let best = id, bn = -1; for (const [nm, c] of v.c) if (c > bn) { best = nm; bn = c; }
-    const z = m.get(best) || m.set(best, [best, [], 0]).get(best); z[1].push(id); z[2] += v.n;
+    const z = m.get(best) || m.set(best, cc ? [best, [], 0, 0] : [best, [], 0]).get(best); z[1].push(id); z[2] += v.n; if (cc) z[3] += v.ld || 0;
   }
   return [...m.values()].sort((a, b) => b[2] - a[2]);
 }
@@ -640,7 +640,7 @@ async function main() {
     // indice per stazione del paese: solo se tutte le sue fette sono state lette (con una fetta mancante i suoi treni sparirebbero dalla ricerca)
     if (ccErr) console.log(cc, 'indice per stazione non rifatto:', ccErr, 'fette con errore');
     else if (stTr.length) {
-      const bk = stIndex(cc, stE, day, oldNames && oldNames.c && oldNames.c[cc] ? oldNames.c[cc].B : 0); stNamesAll[cc] = { B: bk.length, s: stNames(stTr, EXTRA_NAMES[cc]) };
+      const bk = stIndex(cc, stE, day, oldNames && oldNames.c && oldNames.c[cc] ? oldNames.c[cc].B : 0); stNamesAll[cc] = { B: bk.length, s: stNames(stTr, EXTRA_NAMES[cc], cc) };
       await pool(6, bk.map((b, i) => [b, i]), async ([b, i]) => {
         if (up) { bytes += await putShard('s' + cc + '/' + i, b); stWrote++; }
         else if (outDir) fs.writeFileSync(path.join(outDir, 's' + cc + '-' + i + '.json'), JSON.stringify(b));

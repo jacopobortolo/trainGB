@@ -438,6 +438,7 @@ async function dayData(ccs, day, dir, noreg) {
   const rows = {}, pos = {};
   for (const cc of ccs) if (!XB_NO[cc] && S[cc].rows && S[cc].pos) { rows[cc] = S[cc].rows; pos[cc] = S[cc].pos; }
   const pairs = Object.keys(rows).length > 1 ? matchPairs(rows, pos) : new Map();
+  const BOR_CARRY = 30 * 60;
   const bor = (cc, r) => {
     const list = pairs.get(r), pa = S[cc] && S[cc].pos; if (!list || !pa || cc === 'ch') return null;
     for (const o of list) {
@@ -445,13 +446,15 @@ async function dayData(ccs, day, dir, noreg) {
       const dlB = o.cc === 'ch' ? chStops(o.r, s2.last) : perStop(o.cc, o.r, s2.reg, GPS[o.cc] ? s2.pos : null); if (!dlB || dlB.every((v) => v == null)) continue;
       const m = new Map();   // «cella|minuto» della copia → ritardo lì
       for (let i = 4, j = 0; i + 2 < o.r.length; i += 3, j++) { const p = s2.pos.get(xbSid(o.r[i])); if (!p || dlB[j] == null) continue; const c = xbCell(p); m.set(c + '|' + Math.floor((o.r[3] + o.r[i + 1]) / 60), dlB[j]); m.set(c + '|' + Math.floor((o.r[3] + o.r[i + 2]) / 60), dlB[j]); }
-      const n = Math.floor((r.length - 4) / 3), dl = new Array(n).fill(null); let cur = null;
+      const n = Math.floor((r.length - 4) / 3), dl = new Array(n).fill(null); let cur = null, curT = 0;
       for (let i = 4, j = 0; j < n; i += 3, j++) {
         const p = pa.get(xbSid(r[i]));
-        if (p) { const c = xbCell(p); for (const t of [r[3] + r[i + 1], r[3] + r[i + 2]]) for (let d = -1; d <= 1; d++) { const v = m.get(c + '|' + (Math.floor(t / 60) + d)); if (v != null) cur = v; } }
-        dl[j] = cur;   // dopo l'ultima fermata in comune vale l'ultimo ritardo noto (stima)
+        if (p) { const c = xbCell(p); for (const t of [r[3] + r[i + 1], r[3] + r[i + 2]]) for (let d = -1; d <= 1; d++) { const v = m.get(c + '|' + (Math.floor(t / 60) + d)); if (v != null) { cur = v; curT = t; } } }
+        // dopo l'ultima fermata in comune l'ultimo ritardo noto vale solo per BOR_CARRY secondi d'orario: oltre non lo sappiamo. Prima valeva fino al capolinea:
+        // lo Snälltåget 307 Stoccolma–Amburgo risultava +4 ad Amburgo (il ritardo di Malmö, ultima fermata svedese) mentre arrivava con +77 (Seat61, 19.12.2026)
+        dl[j] = cur != null && r[3] + r[i + 1] - curT <= BOR_CARRY ? cur : null;
       }
-      if (cur != null) return { d: cur, dl, from: o.cc };
+      if (dl[n - 1] != null) return { d: dl[n - 1], dl, from: o.cc };   // senza il ritardo all'arrivo il prestito non vale: il treno resta senza dato
     }
     return null;
   };
