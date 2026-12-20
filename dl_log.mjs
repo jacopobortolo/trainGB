@@ -968,7 +968,7 @@ async function ieLive(request, url, env, ctx) {
 var API = "https://cdt.hafas.de/opendata/apiserver/departureBoard";
 var LU_HUBS = ["200405060", "220102018", "220402046", "140701022", "220902007", "180703009", "191103004", "110606008"];
 var FRESH = 175e3;
-var KEEP = 90 * 6e4;
+var KEEP = 60 * 6e4;
 var DAY_MAX = 4500;
 var HEAD = { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=60" };
 function readBoard(j) {
@@ -1090,6 +1090,7 @@ var FRESH2 = 1e5;
 var FRESH_O = 6e4;
 var KEEP2 = 90 * 6e4;
 var PAUSE = 10 * 6e4;
+var KEEP_I = 60 * 6e4;
 var UA9 = "RailPulse/1.0 (railpulse.ch; railpulse.ch@gmail.com)";
 var HEAD2 = { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=60" };
 function readBoard2(j) {
@@ -1142,7 +1143,7 @@ async function beRt(request, url, env, ctx) {
     const d = {};
     for (const k in st.d) {
       const v = st.d[k];
-      if (now - v[2] < KEEP2) d["be:" + k] = [v[0], null, null, v[1]];
+      if (now - v[2] < KEEP_I) d["be:" + k] = [v[0], null, null, v[1]];
     }
     for (const k in st.o || {}) {
       const v = st.o[k];
@@ -1196,7 +1197,7 @@ async function beRt(request, url, env, ctx) {
     st.iAt = now;
   }
   if (lim) st.pause = now + PAUSE;
-  for (const k in st.d) if (now - st.d[k][2] > KEEP2) delete st.d[k];
+  for (const k in st.d) if (now - st.d[k][2] > KEEP_I) delete st.d[k];
   for (const k in st.o || {}) if (now - st.o[k][2] > KEEP2) delete st.o[k];
   const save = env.DB.prepare("UPDATE live SET ts = ?, body = ? WHERE k = 'be:rt'").bind(ok ? now : now - (key ? FRESH_O : FRESH2) + 6e4, JSON.stringify(st)).run().catch(() => {
   });

@@ -286,6 +286,30 @@ function winEv(ev, dep0) {
 // di BusOne copre metà dei treni e solo quelli vicini ad «adesso». DA MIGLIORARE quando ci sarà un feed ufficiale italiano: accorciare o usare l'arrivo reale.
 const GONE_MS = process.env.GONE_MS != null ? +process.env.GONE_MS : 90 * 60000;
 const LATE_MS = 10 * 3600000;   // un ritardo può arrivare nel registro fino a 10 ore dopo l'arrivo previsto (tetto dei ritardi)
+// Ritardo che «insegue l'orologio» dopo l'arrivo (dal 20.12.2026, deciso dal titolare: «se sono arrivati prendiamo il dato all'arrivo»). Alcuni feed, arrivato
+// il treno, continuano a spostarne in avanti l'arrivo previsto insieme all'ora: il ritardo cresce di un minuto al minuto finché il treno viene tolto
+// (Cercanías C3 per Alicante del 18.12: 3 prima dell'arrivo, poi 6, 12, 18, 33, 39 … 57, tolto → in archivio +57). Si riconosce così: le ULTIME letture, tutte
+// dopo l'arrivo previsto, hanno «arrivo previsto − ora della lettura» costante (entro 3 minuti) e vicino a zero (entro 10), sono almeno 3 e crescono di 8+
+// minuti. Quelle letture non contano: vale l'ultima prima di loro. Un treno fermo lontano dal capolinea ha l'arrivo previsto ben oltre «adesso»; uno che poi
+// riparte smette di crescere e la coda non c'è. Limite: un treno fermo davvero a pochi minuti dal capolinea fino a quando viene tolto ha lo stesso aspetto.
+// CHASE=0 (ambiente) = regola spenta. Restituisce l'indice del primo evento da scartare (0 = nessuno).
+const CHASE = process.env.CHASE !== '0';
+function chaseCut(ev, M, arr) {
+  if (!CHASE) return 0;
+  let end = ev.length, cutAt = 0;
+  for (let pass = 0; pass < 4; pass++) {
+    const idx = []; for (let i = 0; i < end; i++) if (M[i] != null) idx.push(i);
+    let j = idx.length - 1; if (j < 2) break;
+    const off = (i) => (arr + M[i] * 60000 - ev[i][0]) / 60000;
+    let lo = off(idx[j]), hi = lo, k = j;
+    if (ev[idx[j]][0] <= arr || Math.abs(lo) > 10) break;
+    while (k > 0) { const i = idx[k - 1], o = off(i); if (ev[i][0] <= arr || Math.abs(o) > 10 || Math.max(hi, o) - Math.min(lo, o) > 3 || M[i] > M[idx[k]]) break; lo = Math.min(lo, o); hi = Math.max(hi, o); k--; }
+    if (j - k + 1 < 3 || M[idx[j]] - M[idx[k]] < 8) break;
+    // la prima lettura della coda è l'ultima credibile solo se prima non ce n'è nessuna
+    cutAt = k > 0 ? idx[k] : idx[k] + 1; end = cutAt; if (k === 0) break;
+  }
+  return cutAt;
+}
 function finalReg(cc, r, reg, pos) {
   if (reg.exact) { const x = exactOf(r, reg.exact); if (x) return { d: x.d, c: x.c, seen: true, x: 1 }; }
   if (cc === 'no' && reg.noq) { const m = noStops(r, reg), last = r[r.length - 3]; if (m && m.has(last)) return { d: m.get(last), c: false, seen: true, x: 1 }; }   // arrivo reale al capolinea
@@ -295,9 +319,13 @@ function finalReg(cc, r, reg, pos) {
     const ev0 = reg.get(k); if (!ev0) continue;
     const ev = winEv(ev0, dep0);
     out = 0; amb = false; run = 0; dT = 0; ranT = 0; cut = false;
-    for (const [t, v] of ev) {
+    // ritardi calcolati una volta sola, e senza la coda che «insegue l'orologio» dopo l'arrivo (chaseCut)
+    const M = ev.map(([t, v]) => (v && v[1] !== 'C' && t >= dep0 - 3600000 && t <= arr + LATE_MS ? delayOf(cc, r, v, t, pos) : null)), drop = chaseCut(ev, M, arr);
+    for (let q = 0; q < ev.length; q++) {
+      const t = ev[q][0], v = ev[q][1];
       if (t < dep0 - 3600000) continue;
       if (t > arr + LATE_MS) break;   // oltre: è la corsa di un altro giorno con la stessa chiave
+      if (drop && q >= drop) break;
       // Dopo l'arrivo previsto (dal 20.12.2026, revisione dei ritardi). Prima la finestra si chiudeva a «arrivo + ultimo ritardo + 15 min» e valeva l'ULTIMO valore:
       // molti feed, arrivato il treno, lo rimettono a 0 prima di toglierlo (Bulgaria EXP 203 del 18.12: +144, 0, +146, tolto → in archivio 0), e dopo uno 0 la
       // finestra si stringeva e un valore vero arrivato dopo si perdeva. Ora: (1) un valore letto dopo «arrivo + 15 min» conta solo se sta in piedi da solo, cioè
@@ -309,7 +337,7 @@ function finalReg(cc, r, reg, pos) {
       if (!v) { if (t > arr) out = t; else gone = t; continue; }
       if (out && t - out > 1800000) break;
       if (v[1] === 'C') { if (!after) { gone = 0; seen = true; canc = true; if (ranT) cut = true; } continue; }
-      const m = delayOf(cc, r, v, t, pos);
+      const m = M[q];
       if (m == null) { if (!after) { gone = 0; seen = true; } continue; }
       if (after && m * 60000 + 1800000 < t - arr) continue;         // (1) mezz'ora di margine: un treno arrivato resta nel feed per un po'
       if (run && arr + m * 60000 < run) continue;                   // (2)
@@ -663,7 +691,10 @@ function joinUk(rows, reg) {
     if (!Array.isArray(r) || r.length < 10) continue;
     const bk = boardKey(r), b = cnt.get(bk) === 1 ? reg.get(bk) : null; if (!b) continue;
     const rid = String(r[0]).replace(/^uk:/, ''), a = reg.get(rid);
-    reg.set(rid, a ? a.concat(b).sort((x, y) => x[0] - y[0]) : b.slice());
+    // Dove le bacheche hanno il treno valgono solo loro (dal 20.12.2026): l'istantanea è lo stato dell'inizio dell'ora, letto 10–15 minuti dopo, e unita
+    // per ora di lettura copriva una bacheca più recente. Misurato sul 18.12 contro 7873 arrivi reali: errore di 5+ minuti 2,2 % con l'unione, 1,8 % così
+    // (sole bacheche 0,9 %, sola istantanea 12,5 %). L'istantanea resta per i treni che le bacheche non hanno.
+    reg.set(rid, b.some((e) => e[1]) || !a ? b.slice() : a.concat(b).sort((x, y) => x[0] - y[0]));
   }
   return reg;
 }
