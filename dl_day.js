@@ -122,6 +122,7 @@ const minOf = (act, sch) => { const m = Math.round((Date.parse(act) - Date.parse
 function exactPut(m, k, canc, arr, st, sch, act) {
   const e = m.get(k) || m.set(k, { c: true, n: 0, a: new Map(), d: new Map() }).get(k);
   e.n++; if (!canc) e.c = false;
+  if (canc && arr && sch) (e.x || (e.x = new Set())).add(st + '|' + Math.round(Date.parse(sch) / 1000));   // arrivo soppresso a questa stazione
   if (canc || !act || !sch) return;
   const v = minOf(act, sch); if (v != null) (arr ? e.a : e.d).set(st + '|' + Math.round(Date.parse(sch) / 1000), v);
 }
@@ -152,6 +153,9 @@ function exactOf(r, ex) {
     const v = j === 0 ? (d != null ? d : a) : (a != null ? a : d);
     dl[j] = v == null ? null : v;
   }
+  // Corsa troncata (dal 20.12.2026): l'arrivo al capolinea è soppresso ma il treno ha circolato per un tratto. Non è arrivato, quindi niente ritardo all'arrivo;
+  // prima si ripiegava sul registro e risultava «arrivato» (Finlandia IC 1 del 18.12: 16 fermate soppresse, archiviato +4 a Joensuu).
+  if (dl[n - 1] == null && e.x && e.x.has(r[r.length - 3] + '|' + (r[3] + r[r.length - 2])) && dl.some((v) => v != null)) return { c: false, d: null, dl, cut: true };
   return dl[n - 1] == null ? null : { c: false, d: dl[n - 1], dl };
 }
 async function exactDay(cc, day, dir) {
@@ -233,26 +237,40 @@ function finalOf(cc, r, reg, pos) {
 // Il registro scrive solo i CAMBIAMENTI: lo stato di un treno all'inizio della finestra (un'ora prima della partenza) è l'ultimo evento precedente.
 // Fino al 26.11.2026 quegli eventi si scartavano: una soppressione annunciata più di un'ora prima (quasi tutte) e mai cambiata non si vedeva, e così un ritardo
 // rimasto uguale. Ora l'ultimo evento delle 12 ore prima della finestra vale come stato iniziale (oltre 12 ore no: sarebbe la corsa del giorno prima).
+// Picco di una sola lettura: il ritardo salta di un'ora o più e alla lettura dopo (entro 20 minuti) torna dov'era (Croazia 2022 del 18.12: 4, 288, 5; il 288
+// restava scritto a una fermata e il treno finiva tra i ritardi più grandi). Solo valori semplici [minuti, stato]; l'evento in mezzo si toglie (dal 20.12.2026).
+function despike(ev) {
+  if (ev.length < 3) return ev;
+  const num = (e) => (e && e[1] && typeof e[1][0] === 'number' && e[1][1] !== 'C' ? e[1][0] : null); let out = null;
+  for (let i = 1; i + 1 < ev.length; i++) {
+    const a = num(ev[i - 1]), b = num(ev[i]), c = num(ev[i + 1]);
+    if (a == null || b == null || c == null || Math.abs(b - a) < 60 || Math.abs(c - a) > 15 || ev[i + 1][0] - ev[i][0] > 1200000) continue;
+    if (!out) out = ev.slice(); out[i] = null;
+  }
+  return out ? out.filter(Boolean) : ev;
+}
 function winEv(ev, dep0) {
   let pre = null, i = 0;
   while (i < ev.length && ev[i][0] < dep0 - 3600000) { pre = ev[i][0] >= dep0 - 12 * 3600000 ? ev[i] : null; i++; }
-  const rest = i ? ev.slice(i) : ev;
+  const rest = despike(i ? ev.slice(i) : ev);
   return pre && pre[1] ? [[dep0 - 3600000, pre[1]]].concat(rest) : rest;
 }
 // Un treno TOLTO dal feed («-» nel registro) e mai più rivisto: l'ultimo ritardo letto vale ancora per GONE_MS, non oltre. Lo Snälltåget 307 Stoccolma–Amburgo
 // stava nel feed danese solo prima della partenza (previsione +4) e ne usciva appena partito: quel +4 diventava il ritardo all'arrivo ad Amburgo, 11 ore dopo,
 // mentre il treno arrivava con +77 (segnalazione di Seat61, 19.12.2026). GONE_MS=0 (ambiente) = regola di prima, per misurare la differenza.
+// 90 minuti confermati dal titolare il 20.12.2026 (revisione dei ritardi, voce A2): con 30 resterebbero senza dato ~900 treni italiani al giorno, perché il feed
+// di BusOne copre metà dei treni e solo quelli vicini ad «adesso». DA MIGLIORARE quando ci sarà un feed ufficiale italiano: accorciare o usare l'arrivo reale.
 const GONE_MS = process.env.GONE_MS != null ? +process.env.GONE_MS : 90 * 60000;
 const LATE_MS = 10 * 3600000;   // un ritardo può arrivare nel registro fino a 10 ore dopo l'arrivo previsto (tetto dei ritardi)
 function finalReg(cc, r, reg, pos) {
   if (reg.exact) { const x = exactOf(r, reg.exact); if (x) return { d: x.d, c: x.c, seen: true, x: 1 }; }
   if (cc === 'no' && reg.noq) { const m = noStops(r, reg), last = r[r.length - 3]; if (m && m.has(last)) return { d: m.get(last), c: false, seen: true, x: 1 }; }   // arrivo reale al capolinea
   const dep0 = (r[3] + r[6]) * 1000, arr = (r[3] + r[r.length - 2]) * 1000;
-  let d = null, dT = 0, canc = false, seen = false, gone = 0, run = 0, out = 0, amb = false;   // run = ultimo istante (dopo l'arrivo previsto) in cui il treno risultava ancora in viaggio
+  let d = null, dT = 0, canc = false, seen = false, gone = 0, run = 0, out = 0, amb = false, ranT = 0, cut = false;   // run = ultimo istante (dopo l'arrivo previsto) in cui il treno risultava ancora in viaggio
   for (const k of keysOf(cc, r)) {
     const ev0 = reg.get(k); if (!ev0) continue;
     const ev = winEv(ev0, dep0);
-    out = 0; amb = false; run = 0; dT = 0;
+    out = 0; amb = false; run = 0; dT = 0; ranT = 0; cut = false;
     for (const [t, v] of ev) {
       if (t < dep0 - 3600000) continue;
       if (t > arr + LATE_MS) break;   // oltre: è la corsa di un altro giorno con la stessa chiave
@@ -266,7 +284,7 @@ function finalReg(cc, r, reg, pos) {
       // a mezzanotte la stessa chiave con +249); una sparizione di pochi minuti invece capita (Francia) e non conta
       if (!v) { if (t > arr) out = t; else gone = t; continue; }
       if (out && t - out > 1800000) break;
-      if (v[1] === 'C') { if (!after) { gone = 0; seen = true; canc = true; } continue; }
+      if (v[1] === 'C') { if (!after) { gone = 0; seen = true; canc = true; if (ranT) cut = true; } continue; }
       const m = delayOf(cc, r, v, t, pos);
       if (m == null) { if (!after) { gone = 0; seen = true; } continue; }
       if (after && m * 60000 + 1800000 < t - arr) continue;         // (1) mezz'ora di margine: un treno arrivato resta nel feed per un po'
@@ -278,10 +296,14 @@ function finalReg(cc, r, reg, pos) {
       // poi +121: Polonia IC 83174/5) può essere un treno fermo davvero oppure un'altra corsa o un feed che insegue l'orologio: non si può sapere, e un valore
       // sbagliato in archivio è peggio di nessun valore. Il treno resta SENZA DATO. Una crescita a gradini (TGV 4071: 10, 20, 40 … 240) invece passa.
       if (after && d != null && m - d > 60 && (t - dT) / 60000 < (m - d) / 2) { amb = true; continue; }
-      gone = 0; seen = true; d = m; dT = t; canc = false;
+      gone = 0; seen = true; d = m; dT = t; canc = false; cut = false; if (t >= dep0 + 600000) ranT = t;
       if (t > arr && arr + m * 60000 >= t - 120000) run = t;
     }
     if (amb) d = null;
+    // «Soppresso» DOPO che il treno ha comunicato ritardi in viaggio (10+ minuti dopo la partenza) è una corsa limitata, non soppressa (regola di sempre: una
+    // corsa accorciata non conta come soppressione). Prima finiva tra le soppresse (Germania: 57 corse il 18.12, RB26 per Mainz: +20, +30, C). Non è arrivata
+    // al capolinea, quindi non ha nemmeno un ritardo all'arrivo: senza dato (dal 20.12.2026).
+    if (cut && canc) { canc = false; d = null; }
     if (d != null || canc) break;   // trovato con questo codice: gli altri non servono
   }
   // L'ULTIMO stato vale (dal 26.11.2026): un treno letto «in orario» prima della partenza e poi soppresso è soppresso (prima contava come arrivato in orario:
@@ -399,6 +421,17 @@ function chLast(text, day, tt) {
     const id = k.slice(0, b), o = last.get(id); if (!o || x[1] >= o[1]) last.set(id, x);
   }
   if (tt) { chAlias(tt, last, day); chAdded(tt, last, day); }
+  // Come negli altri paesi (GONE_MS): un treno visto l'ultima volta più di 90 minuti prima del suo arrivo (contando il ritardo) non ha un ritardo noto
+  // all'arrivo. Il 18.12 erano 173 con 30 minuti, 125 dei quali visti solo PRIMA della partenza e contati in orario (IR90 per Genève-Aéroport: partenza 05:22,
+  // arrivo 08:05, ultimo stato 07:07). Dal 20.12.2026.
+  if (tt && GONE_MS) {
+    const utc = Date.UTC(+day.slice(0, 4), +day.slice(4, 6) - 1, +day.slice(6, 8)), mid = (utc - +new Date(utc).toLocaleString('en-GB', { timeZone: 'Europe/Zurich', hour: '2-digit', hour12: false }) * 3600000) / 1000;
+    for (const t of tt.trips || []) {
+      const id = String(t[3]), x = last.get(id), f = t[4] || []; if (!x || x[2] || f.length < 8 || !(x[1] > 1e9)) continue;   // x[1] = ora del feed (epoch s)
+      const st = x[3] || [], d = st.length ? Math.max(0, st[st.length - 1][1] || 0) : 0;
+      if (x[1] < mid + f[f.length - 3] + d - GONE_MS / 1000) last.delete(id);
+    }
+  }
   return last;
 }
 // Cambio di versione dell'orario a metà giornata (visto il 3.12.2026 alle 14:50: da quel momento il feed usa i trip_id della nuova versione, due

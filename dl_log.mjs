@@ -6,12 +6,16 @@ var UA = { "User-Agent": "RailPulse/1.0 (+https://railpulse.ch; info@railpulse.c
 var MAX_S = 8 * 3600;
 var XFEEDS = {
   est: { url: "https://integration-storage.dm.eurostar.com/gtfs-prod/gtfs_rt_v2.bin", key: (id) => "est:" + id },
-  zou: { url: "https://proxy-data.zou.maregionsud.fr/GTFS-RT/GTFS-RT_trips_ZOU_express.pb", key: (id) => id.startsWith("MCN:") ? "zou:" + id.split("@")[0] : null }
+  zou: { url: "https://proxy-data.zou.maregionsud.fr/GTFS-RT/GTFS-RT_trips_ZOU_express.pb", key: (id) => id.startsWith("MCN:") ? "zou:" + id.split("@")[0] : null, dated: true }
 };
-function xEntries(name, trips) {
+function xEntries(name, trips, today) {
   const F = XFEEDS[name], d = {}, day = {};
   for (const t of trips) {
     const k = F.key(t.id);
+    if (k && today && F.dated) {
+      const m = /@(\d{4})-?(\d\d)-?(\d\d)/.exec(t.id), dd = m ? m[1] + m[2] + m[3] : t.sd || "";
+      if (dd && dd !== today) continue;
+    }
     if (!k || day[k] && t.sd && t.sd < day[k]) continue;
     day[k] = t.sd || day[k] || "";
     const o = d[k] = [null, null, null, t.canc ? "C" : "R"];
@@ -26,7 +30,7 @@ async function extraRt(names, f = fetch) {
       const r = await f(XFEEDS[name].url, { headers: UA, signal: AbortSignal.timeout(6e3), cf: { cacheTtl: 45, cacheEverything: true } });
       if (!r.ok) return;
       const { trips } = readTrips(new Uint8Array(await r.arrayBuffer()), Math.floor(Date.now() / 1e3));
-      Object.assign(out, xEntries(name, trips));
+      Object.assign(out, xEntries(name, trips, (/* @__PURE__ */ new Date()).toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" }).replace(/-/g, "")));
     } catch (e) {
     }
   }));
@@ -1651,9 +1655,11 @@ async function one(cc, env, ctx, now, st) {
       return;
     }
     const row = await env.DB.prepare("SELECT ts, body FROM live WHERE k = ?").bind("dl:p:" + cc).first();
-    let prev = {};
+    let prev = {}, old = null;
     try {
-      prev = row && now - row.ts < 30 * 6e4 ? JSON.parse(row.body) : {};
+      const p0 = row ? JSON.parse(row.body) : {};
+      if (row && now - row.ts < 30 * 6e4) prev = p0;
+      else old = p0;
     } catch (e) {
       prev = {};
     }
@@ -1676,6 +1682,9 @@ async function one(cc, env, ctx, now, st) {
     }
     const hour = new Date(now).toISOString().replace(/[-T:]/g, "").slice(0, 10), sec = Math.floor(now / 1e3 % 3600);
     const { lines, next } = diff(prev, cur, sec);
+    if (old && !d.merge) {
+      for (const k in old) if (!(k in cur)) lines.push(sec + "	" + k + "	-");
+    }
     const ops = [env.DB.prepare("INSERT INTO live (k, ts, body) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET ts = excluded.ts, body = excluded.body").bind("dl:p:" + cc, now, JSON.stringify(next))];
     if (lines.length) await (env.LOGDB || env.DB).prepare("INSERT INTO live (k, ts, body) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET ts = excluded.ts, body = live.body || excluded.body").bind("dl:" + cc + ":" + hour, now, lines.join("\n") + "\n").run();
     await env.DB.batch(ops);
