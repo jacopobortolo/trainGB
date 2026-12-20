@@ -430,7 +430,9 @@ function xbWin(r, pa, r2, pb) {
   if (!pa || !pb) return null;
   const m = new Set(); for (let i = 4; i + 2 < r2.length; i += 3) { const p = pb.get(xbSid(r2[i])); if (!p) continue; const c = xbCell(p); m.add(c + '|' + Math.floor((r2[3] + r2[i + 1]) / 60)); m.add(c + '|' + Math.floor((r2[3] + r2[i + 2]) / 60)); }
   let t0 = null, t1 = null;
-  for (let i = 4; i + 2 < r.length; i += 3) { const p = pa.get(xbSid(r[i])); if (!p) continue; const c = xbCell(p); let hit = false; for (const t of [r[3] + r[i + 1], r[3] + r[i + 2]]) for (let d = -1; d <= 1; d++) if (m.has(c + '|' + (Math.floor(t / 60) + d))) hit = true; if (hit) { if (t0 == null) t0 = i > 4 ? r[3] + r[i - 1] : 0; t1 = r[3] + r[i + 1]; } }   // inizio: la partenza dalla fermata PRIMA (da lì la prossima fermata è già in comune); 0 se è in comune già il capolinea di partenza (una partenza in ritardo resta dentro)
+  // anche le celle accanto: la stessa stazione ha coordinate un po' diverse nei due elenchi e può cadere di là dal bordo della cella (Biasca e Castione
+  // nell'elenco di Trenord: il treno S50 25589 restava senza prestito nei primi 10 minuti, 20.12.2026)
+  for (let i = 4; i + 2 < r.length; i += 3) { const p = pa.get(xbSid(r[i])); if (!p) continue; const gx = Math.round(p[0] / 0.05), gy = Math.round(p[1] / 0.05); let hit = false; for (const t of [r[3] + r[i + 1], r[3] + r[i + 2]]) for (let d = -1; d <= 1 && !hit; d++) for (let ax = -1; ax <= 1 && !hit; ax++) for (let ay = -1; ay <= 1; ay++) if (m.has((gx + ax) + '|' + (gy + ay) + '|' + (Math.floor(t / 60) + d))) { hit = true; break; } if (hit) { if (t0 == null) t0 = i > 4 ? r[3] + r[i - 1] : 0; t1 = r[3] + r[i + 1]; } }   // inizio: la partenza dalla fermata PRIMA (da lì la prossima fermata è già in comune); 0 se è in comune già il capolinea di partenza (una partenza in ritardo resta dentro)
   return t0 == null ? null : [t0, t1];
 }
 function matchPairs(rows, pos) {
