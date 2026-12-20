@@ -108,6 +108,35 @@ async function prevFull() {   // il file completo pubblicato adesso (quello del 
     return out;
   } catch (e) { return null; }
 }
+// Avvisi di ritardo (dal 20.12.2026, worker/alerts.js): dall'istantanea completa i treni con almeno `min` minuti di ritardo alla prossima fermata,
+// in viaggio o in partenza entro un'ora, come { paese: { chiave dello storico «partenza|HHMM|arrivo»: [minuti, prossima fermata] } }. Le iscrizioni
+// stanno solo sul sito (questo repository è pubblico): qui partono i soli ritardi e il confronto lo fa il sito. Treni senza dato e battelli fuori.
+// Limite: di un treno di confine resta sulla mappa una copia sola, quindi l'avviso scatta solo per la chiave di quel paese.
+const TRN = (() => { try { return require('./trn.js'); } catch (e) { return require('../js/trn.js'); } })();
+function late(full, min) {
+  const now = full.ts / 1000, out = {}; let n = 0;
+  for (const cc of Object.keys(full.c)) {
+    const c = full.c[cc], o = {};
+    for (const t of c.t || []) {
+      const st = t[8], base = t[7]; if ((t[5] & 3) || !Array.isArray(st) || st.length < 6) continue;
+      if (base + st[1] > now + 3600) continue;
+      let q = st.length - 3; for (let i = 0; i < st.length; i += 3) if (base + st[i + 1] + st[i + 2] >= now) { q = i; break; }
+      const m = Math.round(st[q + 2] / 60); if (!(m >= (min || 5)) || m > 600) continue;
+      const a = c.s[st[0]], b = c.s[st[st.length - 3]], nx = c.s[st[q]]; if (!a || !b || a[2] == null || b[2] == null) continue;
+      o[TRN.key(a[2], TRN.hm(cc, (base + st[1]) * 1000), b[2])] = [m, (nx && nx[3]) || '']; n++;
+    }
+    if (Object.keys(o).length) out[cc] = o;
+  }
+  return { d: out, n };
+}
+async function fire(full) {
+  const l = late(full, 5);
+  if (process.env.DRY || !process.env.SOCIAL_CRON_KEY) { console.log('avvisi: treni con 5+ minuti', l.n, '(non inviati)'); return; }
+  try {
+    const r = await fetch(SITE + '/api/push/fire', { method: 'POST', headers: { Authorization: 'Bearer ' + process.env.SOCIAL_CRON_KEY, 'Content-Type': 'application/json', 'User-Agent': 'railpulse-eu-snap' }, body: JSON.stringify({ ts: full.ts, d: l.d }) });
+    console.log('avvisi: treni con 5+ minuti', l.n, '→', r.status, (await r.text()).slice(0, 160));
+  } catch (e) { console.log('avvisi non inviati:', String(e.message || e).slice(0, 120)); }   // un errore qui non ferma l'istantanea
+}
 async function put(name, obj, extra) {
   const gz = zlib.gzipSync(JSON.stringify(obj), { level: 9 });
   if (gz.length > 1900000) throw new Error(name + ': ' + gz.length + ' byte compressi, oltre il limite di una riga');
@@ -176,6 +205,7 @@ async function main() {
     if (light.n < 200 || withTrains < 15) throw new Error('troppo pochi treni o paesi: resta l\'istantanea di prima');
     const parts = split(full); light.parts = parts.length;
     if (parts.length > 9) throw new Error('troppe parti: ' + parts.length);
+    await fire(full);   // avvisi di ritardo: prima dei caricamenti, così partono anche se un caricamento fallisce
     if (process.env.DRY) {
       console.log('leggero:', JSON.stringify(light).length, 'byte di JSON,', zlib.gzipSync(JSON.stringify(light), { level: 9 }).length, 'compressi');
       parts.forEach((q, i) => console.log('completo, parte', i, ':', Object.keys(q.c).length, 'paesi,', JSON.stringify(q).length, 'byte di JSON,', zlib.gzipSync(JSON.stringify(q), { level: 9 }).length, 'compressi'));
@@ -186,4 +216,4 @@ async function main() {
   } finally { await b.close(); }
 }
 if (require.main === module) main().catch((e) => { console.error('istantanea saltata:', e.message); process.exit(1); });
-module.exports = { split, bands, carry, lightOf };
+module.exports = { split, bands, carry, lightOf, late };
