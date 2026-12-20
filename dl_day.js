@@ -412,6 +412,14 @@ const xbLab = (n) => String(n == null ? '' : n).split('|').pop().trim();
 const xbIsS = (n) => /^(S ?\d|S-?Bahn)/i.test(xbLab(n));
 const xbIsL = (n) => /^(ICE|ICN|ICL|IC|ECE|EC|EN|NJ|RJX|RJ|TGV|THA|EST|FR|FA|FB|AVE|IR|FLX|ES|D|Eurostar|Railjet|Nightjet|OUIGO|Intercity)\b/i.test(xbLab(n));
 const xbOdd = (a, b) => (xbIsS(a) && xbIsL(b)) || (xbIsL(a) && xbIsS(b));
+// Ricerca in una mappa «cella|minuto» → valore: prima la cella della fermata, poi le otto accanto. La stessa stazione ha coordinate un po' diverse negli
+// elenchi di due paesi e può cadere di là dal bordo della cella di ~5 km (Biasca e Castione negli elenchi svizzero e di Trenord, 20.12.2026): prima quella
+// fermata non contava come «in comune» e il treno non riceveva, o non confrontava, il ritardo del vicino lì.
+function xbNear(m, p, minute) {
+  const gx = Math.round(p[0] / 0.05), gy = Math.round(p[1] / 0.05); let v = m.get(gx + '|' + gy + '|' + minute); if (v != null) return v;
+  for (let ax = -1; ax <= 1; ax++) for (let ay = -1; ay <= 1; ay++) { if (!ax && !ay) continue; v = m.get((gx + ax) + '|' + (gy + ay) + '|' + minute); if (v != null) return v; }
+  return null;
+}
 function far(cs) {
   if (cs.length < 2) return false;
   if (cs.length >= 4) return true;
@@ -603,7 +611,7 @@ async function dayData(ccs, day, dir, noreg) {
       const n = Math.floor((r.length - 4) / 3), dl = new Array(n).fill(null); let cur = null, curT = 0;
       for (let i = 4, j = 0; j < n; i += 3, j++) {
         const p = pa.get(xbSid(r[i]));
-        if (p) { const c = xbCell(p); for (const t of [r[3] + r[i + 1], r[3] + r[i + 2]]) for (let d = -1; d <= 1; d++) { const v = m.get(c + '|' + (Math.floor(t / 60) + d)); if (v != null) { cur = v; curT = t; } } }
+        if (p) { for (const t of [r[3] + r[i + 1], r[3] + r[i + 2]]) for (let d = -1; d <= 1; d++) { const v = xbNear(m, p, Math.floor(t / 60) + d); if (v != null) { cur = v; curT = t; } } }
         // dopo l'ultima fermata in comune l'ultimo ritardo noto vale solo per BOR_CARRY secondi d'orario (stima): oltre non lo sappiamo. Senza questo limite lo
         // Snälltåget 307 nell'archivio danese prendeva ad Amburgo il ritardo di Malmö, ultima fermata della copia svedese (visto il 19.12.2026 rifacendo il 17.12)
         dl[j] = cur != null && (!BOR_CARRY || r[3] + r[i + 1] - curT <= BOR_CARRY) ? cur : null;
@@ -623,7 +631,7 @@ async function dayData(ccs, day, dir, noreg) {
     for (const o of list) {
       const s2 = S[o.cc]; if (!s2 || !s2.pos) continue; const db = own(o.cc, o.r); if (!db) continue;
       const m = new Map(); for (let i = 4, j = 0; i + 2 < o.r.length; i += 3, j++) { const p = s2.pos.get(xbSid(o.r[i])); if (p && db[j] != null) m.set(xbCell(p) + '|' + Math.floor((o.r[3] + o.r[i + 1]) / 60), db[j]); }
-      for (let i = 4, j = 0; i + 2 < r.length; i += 3, j++) { const p = pa.get(xbSid(r[i])); if (!p || da[j] == null) continue; for (let d = -1; d <= 1; d++) { const v = m.get(xbCell(p) + '|' + (Math.floor((r[3] + r[i + 1]) / 60) + d)); if (v != null && Math.abs(v - da[j]) >= CLASH_MIN) return true; } }
+      for (let i = 4, j = 0; i + 2 < r.length; i += 3, j++) { const p = pa.get(xbSid(r[i])); if (!p || da[j] == null) continue; for (let d = -1; d <= 1; d++) { const v = xbNear(m, p, Math.floor((r[3] + r[i + 1]) / 60) + d); if (v != null && Math.abs(v - da[j]) >= CLASH_MIN) return true; } }
     }
     return false;
   };
@@ -652,7 +660,7 @@ async function dayData(ccs, day, dir, noreg) {
       const n = da.length, dl = da.slice(); let ch = false, cur = null, curT = 0;
       for (let i = 4, j = 0; j < n; i += 3, j++) {
         const p = pa.get(xbSid(r[i])), t = r[3] + r[i + 1]; let b = null;
-        if (p) for (let d = -1; d <= 1 && b == null; d++) { const v = m.get(xbCell(p) + '|' + (Math.floor(t / 60) + d)); if (v != null) b = v; }
+        if (p) for (let d = -1; d <= 1 && b == null; d++) { const v = xbNear(m, p, Math.floor(t / 60) + d); if (v != null) b = v; }
         const a = plc(cc, r, i, pa) ? null : da[j];
         if (b == null) {   // fermata non in comune: se alla fermata prima ha vinto il vicino e qui il proprio feed è ancora a zero, il valore del vicino vale per BOR_CARRY
           if (cur != null && (a == null || a <= 1)) { dl[j] = !BOR_CARRY || t - curT <= BOR_CARRY ? cur : null; ch = true; }
