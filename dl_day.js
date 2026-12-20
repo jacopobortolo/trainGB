@@ -488,8 +488,8 @@ async function dayData(ccs, day, dir, noreg) {
     const list = pairs.get(r), pa = S[cc] && S[cc].pos; if (!list || !pa || cc === 'ch') return null;
     for (const o of list) {
       const s2 = S[o.cc]; if (!s2 || !s2.pos || (o.cc === 'ch' ? !s2.last : !s2.reg)) continue;
-      if (bor.clash && bor.clash(o.cc, o.r)) continue;   // la copia è in disaccordo con un terzo archivio: non si presta da lì (40 treni il 18.12: NJ 421 prendeva uno 0 olandese)
-      const dlB = o.cc === 'ch' ? chStops(o.r, s2.last) : perStop(o.cc, o.r, s2.reg, GPS[o.cc] ? s2.pos : null); if (!dlB || dlB.every((v) => v == null)) continue;
+      const fx = bor.fix ? bor.fix(o.cc, o.r) : null; if (fx && fx.hold) continue;   // la copia da cui si presta è già corretta con il terzo archivio (prima: se in disaccordo non si prestava)
+      const dlB = fx ? fx.dl : o.cc === 'ch' ? chStops(o.r, s2.last) : perStop(o.cc, o.r, s2.reg, GPS[o.cc] ? s2.pos : null); if (!dlB || dlB.every((v) => v == null)) continue;
       const m = new Map();   // «cella|minuto» della copia → ritardo lì
       for (let i = 4, j = 0; i + 2 < o.r.length; i += 3, j++) { const p = s2.pos.get(xbSid(o.r[i])); if (!p || dlB[j] == null) continue; const c = xbCell(p); m.set(c + '|' + Math.floor((o.r[3] + o.r[i + 1]) / 60), dlB[j]); m.set(c + '|' + Math.floor((o.r[3] + o.r[i + 2]) / 60), dlB[j]); }
       const n = Math.floor((r.length - 4) / 3), dl = new Array(n).fill(null); let cur = null, curT = 0;
@@ -518,6 +518,49 @@ async function dayData(ccs, day, dir, noreg) {
       for (let i = 4, j = 0; i + 2 < r.length; i += 3, j++) { const p = pa.get(xbSid(r[i])); if (!p || da[j] == null) continue; for (let d = -1; d <= 1; d++) { const v = m.get(xbCell(p) + '|' + (Math.floor((r[3] + r[i + 1]) / 60) + d)); if (v != null && Math.abs(v - da[j]) >= CLASH_MIN) return true; } }
     }
     return false;
+  };
+  // ── Due archivi con il dato per lo stesso treno (dal 20.12.2026, deciso dal titolare dopo aver visto i 63 treni Germania–Paesi Bassi del 18.12, uno per uno:
+  // tools/revisione-confine-de-nl-2026-12-18.md). Prima, con 10+ minuti di differenza a una fermata in comune, il treno restava SENZA DATO in tutti e due
+  // gli archivi (432 righe al giorno). Ma dove tutti e due danno un ritardo concordano; il disaccordo è quasi sempre «uno dice 0, l'altro un ritardo», e lo 0
+  // è il feed che il treno non lo vede ancora o non lo vede più (ICE 146 per Hengelo: tedesco +84, olandese 0 anche in casa, alla prima fermata dopo il
+  // confine). Regola, fermata per fermata: differenza sotto 10 minuti → il proprio valore; uno a zero (≤ 1) e l'altro con 10+ → vale il ritardo; due ritardi
+  // diversi → vale il feed del paese in cui sta la fermata. Dopo l'ultima fermata in comune il valore preso dal vicino vale per BOR_CARRY, poi niente.
+  let OUT = null;
+  try { const f = path.join(__dirname, '..', 'js', 'eu-outlines.js'), js = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : await (await get(SITE + '/js/eu-outlines.js')).text(); OUT = JSON.parse(js.slice(js.indexOf('{', js.indexOf('TB_EUOUT')), js.lastIndexOf('}') + 1)); } catch (e) { console.log('contorni dei paesi non letti: tra due ritardi diversi vale il proprio (' + e.message + ')'); }
+  const pipR = (x, y, r) => { let c = false; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) { const xi = r[i], yi = r[i + 1], xj = r[j], yj = r[j + 1]; if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c; } return c; };
+  const inCc = (cc, p) => { const o = OUT && OUT[cc]; if (!o || !p) return false; const rings = Array.isArray(o[0]) ? o : [o]; let c = false; for (const r of rings) if (pipR(p[1], p[0], r)) c = !c; return c; };
+  // treni tenuti senza dato anche con la regola nuova: il valore «vincente» non è credibile (RB56 Bad Bentheim–Coevorden: +40 fisso nel feed olandese su più treni)
+  const HOLD = [[['de', 'nl'], /^RB ?56\b|Bentheimer/]];
+  const fixed = new Map();
+  bor.fix = (cc, r) => {
+    if (fixed.has(r)) return fixed.get(r);
+    let res = null;
+    const list = pairs.get(r), pa = S[cc] && S[cc].pos, da = list && pa && CLASH_MIN ? own(cc, r) : null;
+    if (da) for (const o of list) {
+      const s2 = S[o.cc]; if (!s2 || !s2.pos) continue; const db = own(o.cc, o.r); if (!db) continue;
+      // Polonia: oltre la prima fermata estera il feed non sa niente e il valore è solo l'ultimo polacco portato avanti: qui non conta (RB93 a Cottbus: tedesco 0,
+      // polacco +32 «portato» dal confine → vinceva il +32)
+      const plc = (c2, row, i, ps) => c2 === 'pl' && (inLt(ps.get(String(row[i]))) || (PLX.has(String(row[i])) && (i === 4 || PLX.has(String(row[i - 3])))));
+      const m = new Map(); for (let i = 4, j = 0; i + 2 < o.r.length; i += 3, j++) { const p = s2.pos.get(xbSid(o.r[i])); if (p && db[j] != null && !plc(o.cc, o.r, i, s2.pos)) m.set(xbCell(p) + '|' + Math.floor((o.r[3] + o.r[i + 1]) / 60), db[j]); }
+      const n = da.length, dl = da.slice(); let ch = false, cur = null, curT = 0;
+      for (let i = 4, j = 0; j < n; i += 3, j++) {
+        const p = pa.get(xbSid(r[i])), t = r[3] + r[i + 1]; let b = null;
+        if (p) for (let d = -1; d <= 1 && b == null; d++) { const v = m.get(xbCell(p) + '|' + (Math.floor(t / 60) + d)); if (v != null) b = v; }
+        const a = plc(cc, r, i, pa) ? null : da[j];
+        if (b == null) {   // fermata non in comune: se alla fermata prima ha vinto il vicino e qui il proprio feed è ancora a zero, il valore del vicino vale per BOR_CARRY
+          if (cur != null && (a == null || a <= 1)) { dl[j] = !BOR_CARRY || t - curT <= BOR_CARRY ? cur : null; ch = true; }
+          continue;
+        }
+        if (a == null) { dl[j] = b; cur = b; curT = t; ch = true; continue; }
+        if (Math.abs(a - b) < CLASH_MIN) { cur = null; continue; }
+        let take;
+        if (a <= 1 && b >= CLASH_MIN) take = 'b'; else if (b <= 1 && a >= CLASH_MIN) take = 'a';
+        else take = inCc(o.cc, p) && !inCc(cc, p) ? 'b' : 'a';
+        if (take === 'b') { dl[j] = b; cur = b; curT = t; ch = true; } else cur = null;
+      }
+      if (ch) { res = { dl, d: dl[n - 1], end: dl[n - 1] !== da[n - 1], from: o.cc, hold: HOLD.some(([cs, re]) => cs.includes(cc) && cs.includes(o.cc) && (re.test(String(r[2])) || re.test(String(o.r[2])))) }; break; }
+    }
+    fixed.set(r, res); return res;
   };
   return { S, bor, pairs };
 }
@@ -556,12 +599,12 @@ function joinUk(rows, reg) {
   return reg;
 }
 function summarize(cc, rows, reg, pos, bor) {
-  const s = [rows.length, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], top = []; let nx = 0, nb = 0, nc = 0;
+  const s = [rows.length, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], top = []; let nx = 0, nb = 0, nc = 0, nf = 0;
   if (cc === 'uk') joinUk(rows, reg);
   for (const r of rows) {
     if (!Array.isArray(r) || r.length < 10) continue;
     let f = finalOf(cc, r, reg, pos); if (f.x === 1) nx++;
-    if (f.d != null && bor && bor.clash && bor.clash(cc, r)) { nc++; continue; }   // due archivi in disaccordo: senza dato (non prende nemmeno il prestito)
+    if (f.d != null && bor && bor.fix) { const x = bor.fix(cc, r); if (x) { if (x.hold || (x.end && x.d == null)) { nc++; continue; } if (x.end) { nf++; f = { d: x.d, c: false, seen: true, x: 4 }; } } }   // due archivi per lo stesso treno: fermata per fermata vale il più informato (dayData, bor.fix); senza dato solo i casi tenuti fuori
     if (f.d == null && !f.c && bor) { const b = bor(cc, r); if (b) { f = { d: b.d, c: false, seen: true, x: 3 }; nb++; } }   // treno di confine senza dato: dal paese vicino
     if (f.c) { s[2]++; continue; }
     if (f.d == null) continue;
@@ -569,7 +612,7 @@ function summarize(cc, rows, reg, pos, bor) {
     add(s, top, f.d, [cc, String(r[2] || '').replace(/^[^|]*\|/, ''), String(r[1] || '')], keyOf(cc, r));
     if (top.length > n0) ROWOF.set(top[n0], r);
   }
-  return { s, top, nx, nb, nc };
+  return { s, top, nx, nb, nc, nf };
 }
 // Svizzera: orario del giorno (/api/live/tt/<giorno>?c=2: trips [linea, categoria, destinazione, trip_id, fermate]) e registro degli arrivi
 //  (righe JSON ["trip_id|AAAAMMGG", ora del feed, soppressa, [[stop_sequence, ritardo di arrivo in s], …]]): ritardo = quello dell'ultima fermata nell'ultimo stato

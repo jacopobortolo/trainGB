@@ -69,7 +69,8 @@ function trainsDay(cc, rows, reg, pos, bor) {
   for (const r of rows) {   // Svezia: fermate norvegesi della linea di Narvik già tolte da realRows (tools/dl_day.js)
     if (!Array.isArray(r) || r.length < 10) continue;
     let fin = D.finalOf(cc, r, reg, pos), bdl = null;
-    if (fin.d != null && bor && bor.clash && bor.clash(cc, r)) continue;   // due archivi in disaccordo di 10+ minuti alla stessa fermata: senza dato (tools/dl_day.js, clash)
+    // due archivi per lo stesso treno (dal 20.12.2026, tools/dl_day.js bor.fix): fermata per fermata vale il più informato; senza dato solo i treni tenuti fuori
+    if (fin.d != null && bor && bor.fix) { const x = bor.fix(cc, r); if (x) { if (x.hold || (x.end && x.d == null)) continue; bdl = x.dl.slice(); if (x.end) fin = { d: x.d, c: false }; } }
     if (fin.d == null && !fin.c && bor) { const b = bor(cc, r); if (b) { fin = { d: b.d, c: false }; bdl = b.dl; } }   // treno di confine senza dato: ritardo a ogni fermata dalla copia nel paese vicino (tools/dl_day.js)
     const nodata = fin.d == null && !fin.c;   // nessun dato: non entra (ma la chiave serve alla pulizia: trainsDay.nod)
     const ids = [], tm = [], td = [];
