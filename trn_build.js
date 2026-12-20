@@ -133,7 +133,7 @@ function unmerge(shard, dn, mon, hist) {
     const q = (t.r || []).find((x) => x[0] === dn); if (!q) continue;
     (q[2] || t.ids).forEach((id, j) => {
       const v = q[1][j], m = v == null ? null : (t.a[id] || []).find((z) => z[0] === mon); if (!m) return;
-      m[1] -= v; m[2]--; if (v > 5) m[4]--;
+      m[1] -= Math.max(0, v); m[2]--; if (v > 5) m[4]--;
     });
     t.r = t.r.filter((x) => x[0] !== dn);
   }
@@ -178,7 +178,7 @@ function merge(shard, list, day, final = true, redo = false, hist = null, nod = 
         const v = x.dl[j]; if (v == null) return;
         const a = t.a[id] || (t.a[id] = []); let m = a.find((q) => q[0] === mon);
         if (!m) { m = [mon, 0, 0, -999, 0]; a.push(m); a.sort((p, q) => p[0] - q[0]); while (a.length > MONTHS) a.shift(); }
-        m[1] += v; m[2]++; if (v > m[3]) m[3] = v; if (v > 5) m[4]++;
+        m[1] += Math.max(0, v); m[2]++; if (v > m[3]) m[3] = v; if (v > 5) m[4]++;   // un anticipo conta 0, come nel ritardo medio all'arrivo (dal 20.12.2026: prima la media per fermata aveva il segno e non tornava con quella all'arrivo)
       });
       const same = x.ids.join() === t.ids.join();
       const e = same ? [dn, x.dl] : [dn, x.dl, x.ids];

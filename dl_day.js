@@ -655,9 +655,13 @@ function add(s, top, d, item, key) {   // top = [paese, treno, destinazione, min
 // dell'istantanea oraria (rid) della stessa corsa, in ordine di tempo: per ogni fermata vale l'ultimo ritardo visto, da qualunque fonte.
 function boardKey(r) { return 'b:' + String(r[2]).split('|')[0] + '|' + r[r.length - 3] + '|' + (r[3] + r[r.length - 2]); }   // r[2] = «GR» o, dal 25.11.2026, «GR|1S12» (impresa e headcode)
 function joinUk(rows, reg) {
+  // La chiave delle bacheche («impresa|capolinea|arrivo») è in comune tra treni diversi (939 su 23'000 il 18.12: LM 1Y19 da Euston e LM 2E16 da Kings
+  // Norton arrivano a Birmingham alla stessa ora): prima i ritardi di UNO finivano su tutti e due. Ora una chiave in comune non si usa: a quei treni resta
+  // l'istantanea oraria, che è per treno (dal 20.12.2026).
+  const cnt = new Map(); for (const r of rows) if (Array.isArray(r) && r.length >= 10) { const k = boardKey(r); cnt.set(k, (cnt.get(k) || 0) + 1); }
   for (const r of rows) {
     if (!Array.isArray(r) || r.length < 10) continue;
-    const b = reg.get(boardKey(r)); if (!b) continue;
+    const bk = boardKey(r), b = cnt.get(bk) === 1 ? reg.get(bk) : null; if (!b) continue;
     const rid = String(r[0]).replace(/^uk:/, ''), a = reg.get(rid);
     reg.set(rid, a ? a.concat(b).sort((x, y) => x[0] - y[0]) : b.slice());
   }
