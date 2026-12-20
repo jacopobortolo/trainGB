@@ -1385,7 +1385,7 @@ function readVp(b, prefix = "ee:") {
       continue;
     }
     const n = varint(), eEnd = p + n;
-    let tid = "", lat = null, lon = null;
+    let tid = "", lat = null, lon = null, vts = 0;
     while (p < eEnd) {
       const t = varint();
       if (!(t >>> 3 === 4 && (t & 7) === 2)) {
@@ -1418,11 +1418,15 @@ function readVp(b, prefix = "ee:") {
           }
         } else if (u >>> 3 === 5 && (u & 7) === 0) {
           const s = varint();
+          vts = s;
           if (s > ts) ts = s;
         } else skip(u & 7);
       }
     }
-    if (tid && lat != null && lon != null && Math.abs(lat) > 1) d[prefix + tid] = [null, Math.round(lat * 1e5) / 1e5, Math.round(lon * 1e5) / 1e5, "R"];
+    if (tid && lat != null && lon != null && Math.abs(lat) > 1) {
+      const o = d[prefix + tid] = [null, Math.round(lat * 1e5) / 1e5, Math.round(lon * 1e5) / 1e5, "R"];
+      if (vts) o.push(vts);
+    }
   }
   return { ts, d };
 }

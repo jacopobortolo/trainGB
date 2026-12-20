@@ -62,20 +62,30 @@ function keysOf(cc, r) {
   return k;
 }
 // Grecia, Estonia: ritardo stimato dalla posizione (la stessa regola di gpsDelay in tools/country_data_template.js); pos = id fermata → [lat, lon]
+const GPS_ST = new WeakMap();   // riga → { t, s, back }: stato del verso di marcia, una corsa alla volta (gli eventi arrivano in ordine di tempo; un nuovo passaggio riparte)
 function gpsDelay(r, lat, lon, ms, pos) {
-  const p = [];
+  const p = [], st = { get: () => GPS_ST.get(r), set: (_, v) => GPS_ST.set(r, v) }, now = ms / 1000;
   for (let i = 4; i + 2 < r.length; i += 3) { const s = String(r[i]), h = s.indexOf('#'); p.push({ s: pos.get(h < 0 ? s : s.slice(0, h)), arr: r[3] + r[i + 1], dep: r[3] + r[i + 2] }); }
   const kx = Math.cos(lat * Math.PI / 180) * 111.32, ky = 110.57, px = lon * kx, py = lat * ky;
-  let best = null;
+  let best = null, acc = 0;
   for (let i = 0; i + 1 < p.length; i++) {
     const a = p[i].s, b = p[i + 1].s; if (!a || !b) continue;
-    const ax = a[1] * kx, ay = a[0] * ky, dx = b[1] * kx - ax, dy = b[0] * ky - ay, L = dx * dx + dy * dy;
+    const ax = a[1] * kx, ay = a[0] * ky, dx = b[1] * kx - ax, dy = b[0] * ky - ay, L = dx * dx + dy * dy, len = Math.sqrt(L);
     const u = L ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L)) : 0;
     const d = Math.hypot(px - (ax + u * dx), py - (ay + u * dy));
-    if (!best || d < best.d) best = { d, t: p[i].dep + u * (p[i + 1].arr - p[i].dep), end: i + 2 === p.length && u > 0.96 };
+    if (!best || d < best.d) best = { d, i, u, len, s: acc + u * len, t: p[i].dep + u * (p[i + 1].arr - p[i].dep), end: i + 2 === p.length && u > 0.96 };
+    acc += len;
   }
-  if (!best || best.d > 4 || best.end) return null;   // al capolinea il ritardo non si legge (fermo con il GPS acceso)
-  const m = Math.round((ms / 1000 - best.t) / 60);
+  if (!best || best.d > 4 || best.end) return null;   // al capolinea d'arrivo: arrivato o fermo con il GPS acceso, il ritardo non si legge
+  // Verso di marcia (dal 20.12.2026): il codice della corsa a volte sta su un treno che fa ancora la corsa PRIMA, in senso opposto, e la proiezione lo leggeva
+  // come un treno che perde terreno (Grecia 1328: 0, +12, +24, +35 in 17 minuti). Se rispetto alla lettura di prima è tornato indietro di oltre un chilometro
+  // il ritardo non si legge, finché non riparte in avanti.
+  if (st) { const o = st.get(r), back = o && now >= o.t ? (best.s < o.s - 1 ? true : best.s > o.s + 0.3 ? false : o.back) : false; st.set(r, { t: now, s: best.s, back }); if (back) return null; }
+  // In stazione (entro 300 m lungo il binario) vale l'orario di SOSTA: tra arrivo e partenza previsti il treno è in orario, dopo conta dalla partenza. Prima
+  // la sosta contava come ritardo che cresce (Estonia RE37 a Tartu: +17 durante la sosta d'orario, poi 0).
+  const k = best.d < 0.3 ? (best.u * best.len < 0.3 ? best.i : (1 - best.u) * best.len < 0.3 ? best.i + 1 : -1) : -1;
+  const sec = k < 0 ? now - best.t : k === 0 || now > p[k].dep ? now - p[k].dep : now < p[k].arr ? now - p[k].arr : 0;
+  const m = Math.round(sec / 60);
   return m < -30 || m > 90 ? null : m < 3 ? 0 : m;
 }
 // ritardo (minuti) di un valore del registro per questa corsa; Polonia e Cechia: dall'ora prevista della prossima fermata
@@ -92,7 +102,14 @@ async function plxLoad() {
 }
 function delayOf(cc, r, v, t, pos) {
   if (!v || v[1] === 'C') return null;
-  if (GPS[cc]) return pos && typeof v[2] === 'number' && typeof v[3] === 'number' ? gpsDelay(r, v[2], v[3], t, pos) : null;
+  if (GPS[cc]) {
+    if (!pos || typeof v[2] !== 'number' || typeof v[3] !== 'number') return null;
+    // quinto campo (dal 20.12.2026): l'ora della posizione di QUEL veicolo. Un GPS fermo da più di 6 minuti non dice dov'è il treno adesso (prima guadagnava
+    // un minuto di ritardo al minuto, fino a +90); la stima si fa all'ora della posizione, non a quella della lettura.
+    const vt = typeof v[4] === 'number' && v[4] > 1e9 ? v[4] * 1000 : 0;
+    if (vt && t - vt > 360000) return null;
+    return gpsDelay(r, v[2], v[3], vt && vt <= t ? vt : t, pos);
+  }
   // Ritardo fermata per fermata [[stazione, minuti]…] (Ungheria, dal 20.12.2026: prima si archiviava per tutta la corsa il ritardo alla partenza dal capolinea).
   // Il feed ha il ritardo VERO delle fermate già fatte e 0 per quelle ancora da fare: all'ora t vale l'ultima fermata raggiunta (prima della partenza: la prima).
   // FGC (Catalogna): [piattaforma, ora prevista] della prossima fermata, come dal vivo (fgcDelay in js/es-data.js). Fino al 20.12.2026 nel calcolo notturno
