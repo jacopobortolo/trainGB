@@ -3,7 +3,7 @@
 // carica sul sito compresso: il file leggero (PUT /api/live/eu/l: i punti della mappa) e quello completo in parti (eu/f0, eu/f1…: tutte le fermate).
 // Chi apre la mappa scarica quelli invece di orari, stazioni e ritardi di 36 paesi. Stessi numeri della pagina per costruzione: non c'è un
 // secondo calcolo da tenere allineato. «live=1» nell'indirizzo = la pagina carica nel modo classico (non legge l'istantanea che sta per scrivere).
-// Gira nel repository PUBBLICO jacopobortolo/trainGB (secondo lavoro di dl-log.yml, ogni ~6 minuti; minuti gratuiti): questa è la copia di
+// Gira nel repository PUBBLICO jacopobortolo/trainGB (secondo lavoro di dl-log.yml, un giro su due: ogni ~12 minuti; minuti gratuiti): questa è la copia di
 // riferimento, se cambia va ricopiata là. Un'apertura di pagina per giro (~90 richieste al sito): non metterla in un ciclo più fitto.
 // Uso: SOCIAL_CRON_KEY=… node tools/eu_snap.js      (DRY=1: stampa le misure senza caricare)
 const zlib = require('zlib');
@@ -109,7 +109,7 @@ async function prevFull() {   // il file completo pubblicato adesso (quello del 
   } catch (e) { return null; }
 }
 // Avvisi di ritardo (dal 20.12.2026, worker/alerts.js): dall'istantanea completa i treni con almeno `min` minuti di ritardo alla prossima fermata,
-// in viaggio o in partenza entro un'ora, come { paese: { chiave dello storico «partenza|HHMM|arrivo»: [minuti, prossima fermata] } }. Le iscrizioni
+// in viaggio o in partenza entro un'ora, come { paese: { chiave dello storico «partenza|HHMM|arrivo»: [minuti, prossima fermata, partenza della corsa (s)] } }. Le iscrizioni
 // stanno solo sul sito (questo repository è pubblico): qui partono i soli ritardi e il confronto lo fa il sito. Treni senza dato e battelli fuori.
 // Limite: di un treno di confine resta sulla mappa una copia sola, quindi l'avviso scatta solo per la chiave di quel paese.
 const TRN = (() => { try { return require('./trn.js'); } catch (e) { return require('../js/trn.js'); } })();
@@ -123,7 +123,7 @@ function late(full, min) {
       let q = st.length - 3; for (let i = 0; i < st.length; i += 3) if (base + st[i + 1] + st[i + 2] >= now) { q = i; break; }
       const m = Math.round(st[q + 2] / 60); if (!(m >= (min || 5)) || m > 600) continue;
       const a = c.s[st[0]], b = c.s[st[st.length - 3]], nx = c.s[st[q]]; if (!a || !b || a[2] == null || b[2] == null) continue;
-      o[TRN.key(a[2], TRN.hm(cc, (base + st[1]) * 1000), b[2])] = [m, (nx && nx[3]) || '']; n++;
+      o[TRN.key(a[2], TRN.hm(cc, (base + st[1]) * 1000), b[2])] = [m, (nx && nx[3]) || '', Math.round(base + st[1])]; n++;   // terzo: partenza della corsa (il sito ci riconosce una corsa nuova)
     }
     if (Object.keys(o).length) out[cc] = o;
   }
