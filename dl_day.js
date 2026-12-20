@@ -45,13 +45,20 @@ function keysOf(cc, r) {
   if (cc === 'no') {
     k.push(code.replace(/^no:/, ''));
     // «601_…» e anche «601-LOD_…» (dal 25.11.2026: prima ~360 treni al giorno, tra cui gli F4 Bergen–Oslo, restavano senza ritardo)
-    const n = /^no:(\w+):ServiceJourney:(\d+)[-_]/.exec(code); if (n) k.push('n:' + n[1] + '|' + n[2] + '|' + dateIn(dep0 * 1000, 'Europe/Oslo').replace(/-/g, ''));
+    const n = /^no:(\w+):ServiceJourney:(\d+)[-_]/.exec(code);
+    if (n) {
+      const d1 = dateIn(dep0 * 1000, 'Europe/Oslo').replace(/-/g, ''), d0 = dateIn((dep0 - 4 * 3600) * 1000, 'Europe/Oslo').replace(/-/g, '');
+      k.push('n:' + n[1] + '|' + n[2] + '|' + d1);
+      // un treno che parte poco dopo mezzanotte porta nel feed il giorno d'ESERCIZIO, cioè quello prima (dal 20.12.2026: 15 treni su 22 restavano senza dato);
+      // gli eventi di un altro giorno stanno fuori dalla finestra di tempo della corsa
+      if (d0 !== d1) k.push('n:' + n[1] + '|' + n[2] + '|' + d0);
+    }
     return k;
   }
   k.push(code);
   if (cc === 'at') k.push('#' + code.split(':').pop());   // Scotty: sigla e numero del treno («#REX2679», worker/at.js)
   if (cc === 'ro') { const n = (String(r[2]).match(/(\d+)\s*$/) || [])[1]; if (n) k.push('n:' + n.replace(/^0+/, '')); }
-  if (cc === 'fr') { const n = code.startsWith('idf:') ? code.slice(4) : (/^OCE[A-Z]*?(\d+)/.exec(code) || [])[1]; /* anche OCESA/OCEEA/OCELO (TER, dal 25.11.2026) */ if (n) { k.push('s:' + n + '@' + Math.floor(dep0 / 60)); k.push('n:' + n + '|' + dateIn(dep0 * 1000, 'Europe/Paris').replace(/-/g, '')); } }
+  if (cc === 'fr') { const n = code.startsWith('idf:') ? code.slice(4) : (/^OCE[A-Z]*?(\d+)/.exec(code) || [])[1]; /* anche OCESA/OCEEA/OCELO (TER, dal 25.11.2026) */ if (n) { k.unshift('s:' + n + '@' + Math.floor(dep0 / 60)); /* il SIRI per primo (dal 20.12.2026): il GTFS-Realtime si ferma a metà corsa */ k.push('n:' + n + '|' + dateIn(dep0 * 1000, 'Europe/Paris').replace(/-/g, '')); } }
   return k;
 }
 // Grecia, Estonia: ritardo stimato dalla posizione (la stessa regola di gpsDelay in tools/country_data_template.js); pos = id fermata → [lat, lon]
@@ -298,7 +305,7 @@ function perStop(cc, r, reg, pos) {
 }
 function perStopReg(cc, r, reg, pos) {
   if (reg.exact) { const x = exactOf(r, reg.exact); if (x && x.dl) return x.dl; }   // Finlandia, Svezia: orario reale di ogni stazione dalla fonte (tools/dl_day.js)
-  const n = Math.floor((r.length - 4) / 3), dep0 = (r[3] + r[6]) * 1000;
+  const n = Math.floor((r.length - 4) / 3), dep0 = (r[3] + r[6]) * 1000; let first = null;
   for (const k of keysOf(cc, r)) {
     const ev0 = reg.get(k); if (!ev0) continue;
     const ev = winEv(ev0, dep0);
@@ -315,9 +322,10 @@ function perStopReg(cc, r, reg, pos) {
       }
       dl[j] = GONE_MS && gone && gone < sched - GONE_MS ? null : cur;   // tolto dal feed da troppo tempo: a questa fermata non lo sappiamo
     }
-    if (seen) return dl;
+    if (seen && dl.some((v) => v != null)) return dl;   // come finalReg: la prima chiave che ha un valore (prima: la prima chiave vista, anche vuota)
+    if (seen && !first) first = dl;
   }
-  return null;
+  return first;
 }
 // ---- Treni di confine (dal 25.11.2026): lo stesso treno nell'orario di due paesi. Un treno senza dato prende il ritardo dalla copia nel paese vicino. ----
 // Stesso treno = fermate in comune (stessa cella di ~5 km, stesso minuto ±1) LONTANE tra loro (celle non vicine, o almeno 4 fermate) e almeno metà di quelle

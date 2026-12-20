@@ -185,7 +185,14 @@ def from_db(rows, stations=None, sess=None, now=None, nums=None, canc=None):   #
             cand = [c for c in cand if c[2] == start] or cand
         if len(cand) > 1 and dest:
             cand = [c for c in cand if c[1].startswith(dest[:6]) or dest.startswith(c[1][:6])] or cand
-        return cand[0][0] if len(cand) == 1 else None
+        if len(cand) != 1:
+            return None
+        # Un candidato solo non basta (dal 20.12.2026): se la partenza dal capolinea E la destinazione sono di un altro treno, la voce della bacheca è di un
+        # treno che nel nostro orario non c'è a quel minuto (S6 per Tutzing riceveva il +88 e il numero dell'ECE 195: 89 righe il 18.12).
+        c = cand[0]
+        if start is not None and c[2] is not None and c[2] != start and dest and not (c[1].startswith(dest[:6]) or dest.startswith(c[1][:6])):
+            return None
+        return c[0]
 
     jobs = [(i, 'departures') for i in range(len(stations))] + [(i, 'arrivals') for i in range(min(N_ARR, len(stations)))]
     obs, seen, hit, gone = {}, 0, 0, set()   # codice -> [(ora prevista, ritardo)]; gone = corse che DB dà per soppresse per intero

@@ -59,8 +59,12 @@ function numOf(cc, r, reg) {
   if (cc === 'no') { const m = /^no:(VYG|GOA|SJN):ServiceJourney:(\d+)[-_]/.exec(String(r[0])); return m ? +m[2] : null; }   // Norvegia: il nome è la linea («F4»), il numero sta nel codice → «F4 601» (dal 25.11.2026)
   if (cc === 'pt') { const m = /^(\d{1,6})$/.exec(String(r[0]).trim()); return m ? +m[1] : null; }   // Portogallo: il codice della corsa è il numero del treno CP («AP 120»; dal 17.12.2026), nel nome c'è solo la categoria
   if (cc !== 'de') return null;
-  for (const k of D.keysOf(cc, r)) for (const [, v] of reg.get(k) || []) if (v && typeof v[2] === 'number' && v[2] > 0) return v[2];
-  return null;
+  // Il numero più frequente negli eventi DELLA corsa (da un'ora prima della partenza a tre ore dopo l'arrivo). Fino al 20.12.2026 valeva il PRIMO numero mai
+  // visto per la chiave, anche di un altro giorno o di una voce abbinata male («S6 195»: il numero dell'ECE 195).
+  const t0 = (r[3] + r[6]) * 1000 - 3600000, t1 = (r[3] + r[r.length - 2]) * 1000 + 3 * 3600000, c = new Map();
+  for (const k of D.keysOf(cc, r)) for (const [t, v] of reg.get(k) || []) if (t >= t0 && t <= t1 && v && typeof v[2] === 'number' && v[2] > 0) c.set(v[2], (c.get(v[2]) || 0) + 1);
+  let best = null, bn = 0; for (const [n, q] of c) if (q > bn) { best = n; bn = q; }
+  return best;
 }
 // tutti i treni di un giorno, formato comune: [{ k, sh, n, ids, tm, f, c, dl }]
 function trainsDay(cc, rows, reg, pos, bor) {

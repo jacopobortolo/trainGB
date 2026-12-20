@@ -83,6 +83,11 @@ def main():
             try:
                 r = requests.get(SITE + '/api/no/et?d=' + op, headers=HDR, timeout=90)
                 r.raise_for_status()
+                # Il proxy, quando Entur non risponde, serve la copia vecchia (X-Age = secondi dalla lettura vera). Fino al 20.12.2026 la si caricava come
+                # fresca: in cinque letture del 17-19.12 decine di treni tornavano indietro (R14 1025: +14, +1, +18). Oltre 10 minuti non vale: si riprova.
+                age = int(r.headers.get('X-Age') or 0)
+                if age > 600:
+                    raise RuntimeError('copia vecchia di %d s' % age)
                 break
             except Exception as e:
                 print(op, 'errore', e)

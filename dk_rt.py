@@ -59,7 +59,9 @@ def main():
             num.text = num.text.strip().lstrip('0') or '0'
             if t0 is not None and t0.text:
                 code = exact.get((num.text, int(dt.datetime.fromisoformat(t0.text).timestamp()) // 60))
-            if not code and len(by_num.get(num.text, ())) == 1:
+            # Solo se il messaggio non dice l'ora di partenza. Fino al 20.12.2026 il numero da solo bastava anche con un'ora che non tornava: era un'ALTRA corsa
+            # con lo stesso numero, e 244 treni al giorno ricevevano ritardi a corsa finita o ore prima della partenza.
+            if not code and (t0 is None or not t0.text) and len(by_num.get(num.text, ())) == 1:
                 code = next(iter(by_num[num.text]))
         if code:
             hit += 1
