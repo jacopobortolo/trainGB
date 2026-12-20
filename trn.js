@@ -28,10 +28,23 @@ function trnSlug(name) {   // indirizzo della pagina di un treno, /train/<paese>
   if (i >= 0) { const r = s.slice(i + 1); s = /^Tåg /.test(r) ? s.slice(0, i) + ' ' + r.slice(4) : r; }
   return s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ß/g, 'ss').replace(/[øØ]/g, 'o').replace(/[æÆ]/g, 'ae').replace(/[łŁ]/g, 'l').replace(/[đĐ]/g, 'd').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
 }
-function trnShow(cc, name) {   // nome del treno come lo si cerca: Germania «ICE 42 920» (linea e numero) → «ICE 920»; Polonia senza il nome ripetuto in maiuscolo («IC 3810/1 Malinowski MALINOWSKI»)
-  const s = String(name || '');
-  if (cc === 'de') { const m = s.match(/^(ICE|ECE|IC|EC)(?:\d+| \d+| IC| EC)? (\d+)$/); return m ? m[1] + ' ' + m[2] : s; }
-  if (cc === 'pl') return s.replace(/( [A-ZĄĆĘŁŃÓŚŹŻ.]{2,})+$/, '') || s;
+function trnShow(cc, name) {   // nome del treno come lo si cerca e lo si mostra. Regole per paese (controllo di tutti i nomi dell'archivio, 21.12.2026):
+  // Germania «ICE 42 920» (linea e numero) → «ICE 920», «THA 9411» → «Eurostar 9411»; Polonia senza il nome ripetuto in maiuscolo né il codice tra parentesi
+  // («IC 3810/1 Malinowski MALINOWSKI», «IC 146 Wigry (Px04) WIGRY (PX04)»); Ungheria con le sigle («xpress 67» = railjet xpress → «RJX 67», «InterCity» → «IC»);
+  // Danimarca senza zeri davanti e senza il codice interno di tre cifre («ICL 000067» → «ICL 67», «083 000306» → «306»); Belgio «OTC» = OUIGO Train Classique;
+  // Paesi Bassi senza il gestore ripetuto («GoVolta GoVolta 327»); Slovenia senza la tratta nel nome («Ž3500 Celje - Velenje»)
+  const s = String(name || ''), i = s.indexOf('|'), op = i >= 0 ? s.slice(0, i + 1) : '', r = i >= 0 ? s.slice(i + 1) : s;
+  if (cc === 'de') { const m = s.match(/^(ICE|ECE|IC|EC)(?:\d+| \d+| IC| EC)? (\d+)$/); return m ? m[1] + ' ' + m[2] : s.replace(/^THA (\d+)$/, 'Eurostar $1'); }
+  if (cc === 'pl') {
+    let t = s.replace(/ \((?:P|Px|Ex|EX|PX)?\d+\)/g, ''); const w = t.split(' ');
+    for (let k = Math.floor((w.length - 2) / 2); k >= 1; k--) if (w.slice(-k).join(' ') === w.slice(-2 * k, -k).join(' ').toUpperCase() && /[A-ZĄĆĘŁŃÓŚŹŻ]{2}/.test(w.slice(-k).join(' '))) { t = w.slice(0, -k).join(' '); break; }
+    return t.replace(/( [A-ZĄĆĘŁŃÓŚŹŻ.-]{2,})+$/, '') || s;
+  }
+  if (cc === 'hu') { const H = { xpress: 'RJX', railjet: 'RJ', InterCity: 'IC', EuroNight: 'EN', EuroCity: 'EC' }, m = r.match(/^(\S+) (.+)$/); return m && H[m[1]] ? op + H[m[1]] + ' ' + m[2] : s; }
+  if (cc === 'dk') return op + r.replace(/^\d{3} (\d+)$/, '$1').replace(/(^| )0+(\d)/g, '$1$2');
+  if (cc === 'be') return s.replace(/^OTC (\d+)$/, 'OUIGO $1');
+  if (cc === 'nl') return s.replace(/^(.+?) \1 (\d+)$/, '$1 $2');
+  if (cc === 'si') return s.replace(/^(\S*\d+) .+ - .+$/, '$1');
   return s;
 }
 /*/TRN*/
