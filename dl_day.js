@@ -229,22 +229,45 @@ function winEv(ev, dep0) {
 // stava nel feed danese solo prima della partenza (previsione +4) e ne usciva appena partito: quel +4 diventava il ritardo all'arrivo ad Amburgo, 11 ore dopo,
 // mentre il treno arrivava con +77 (segnalazione di Seat61, 19.12.2026). GONE_MS=0 (ambiente) = regola di prima, per misurare la differenza.
 const GONE_MS = process.env.GONE_MS != null ? +process.env.GONE_MS : 90 * 60000;
+const LATE_MS = 10 * 3600000;   // un ritardo può arrivare nel registro fino a 10 ore dopo l'arrivo previsto (tetto dei ritardi)
 function finalReg(cc, r, reg, pos) {
   if (reg.exact) { const x = exactOf(r, reg.exact); if (x) return { d: x.d, c: x.c, seen: true, x: 1 }; }
   if (cc === 'no' && reg.noq) { const m = noStops(r, reg), last = r[r.length - 3]; if (m && m.has(last)) return { d: m.get(last), c: false, seen: true, x: 1 }; }   // arrivo reale al capolinea
   const dep0 = (r[3] + r[6]) * 1000, arr = (r[3] + r[r.length - 2]) * 1000;
-  let d = null, canc = false, seen = false, gone = 0;
+  let d = null, dT = 0, canc = false, seen = false, gone = 0, run = 0, out = 0, amb = false;   // run = ultimo istante (dopo l'arrivo previsto) in cui il treno risultava ancora in viaggio
   for (const k of keysOf(cc, r)) {
     const ev0 = reg.get(k); if (!ev0) continue;
     const ev = winEv(ev0, dep0);
+    out = 0; amb = false; run = 0; dT = 0;
     for (const [t, v] of ev) {
       if (t < dep0 - 3600000) continue;
-      if (t > arr + Math.max(0, d || 0) * 60000 + 900000) break;   // dopo l'arrivo (previsto con l'ultimo ritardo noto) non conta più
-      if (!v) { gone = t; continue; }
-      gone = 0; seen = true;
-      if (v[1] === 'C') { canc = true; continue; }
-      const m = delayOf(cc, r, v, t, pos); if (m != null) { d = m; canc = false; }
+      if (t > arr + LATE_MS) break;   // oltre: è la corsa di un altro giorno con la stessa chiave
+      // Dopo l'arrivo previsto (dal 20.12.2026, revisione dei ritardi). Prima la finestra si chiudeva a «arrivo + ultimo ritardo + 15 min» e valeva l'ULTIMO valore:
+      // molti feed, arrivato il treno, lo rimettono a 0 prima di toglierlo (Bulgaria EXP 203 del 18.12: +144, 0, +146, tolto → in archivio 0), e dopo uno 0 la
+      // finestra si stringeva e un valore vero arrivato dopo si perdeva. Ora: (1) un valore letto dopo «arrivo + 15 min» conta solo se sta in piedi da solo, cioè
+      // se con quel ritardo il treno a quell'ora poteva essere ancora in viaggio o appena arrivato; (2) un treno che alle `run` risultava ancora in viaggio non può
+      // essere arrivato prima di `run`: un valore più basso di così è l'azzeramento del feed, non un recupero, e non conta.
+      const after = t > arr + 900000;
+      // (4) tolto dal feed dopo l'arrivo previsto e ricomparso più di mezz'ora dopo: è un'altra corsa con la stessa chiave (Cechia Os 4757: tolto alle 22:00,
+      // a mezzanotte la stessa chiave con +249); una sparizione di pochi minuti invece capita (Francia) e non conta
+      if (!v) { if (t > arr) out = t; else gone = t; continue; }
+      if (out && t - out > 1800000) break;
+      if (v[1] === 'C') { if (!after) { gone = 0; seen = true; canc = true; } continue; }
+      const m = delayOf(cc, r, v, t, pos);
+      if (m == null) { if (!after) { gone = 0; seen = true; } continue; }
+      if (after && m * 60000 + 1800000 < t - arr) continue;         // (1) mezz'ora di margine: un treno arrivato resta nel feed per un po'
+      if (run && arr + m * 60000 < run) continue;                   // (2)
+      // (5) vicino all'arrivo (dagli ultimi 15 minuti d'orario in poi) un ritardo di 10+ minuti non si dimezza di colpo: è l'azzeramento del feed o
+      // l'altra fonte che sovrascrive (Germania RE7: +19, +21, +22, 0, +20, +20), non un recupero
+      if (t >= arr - 900000 && d != null && d >= 10 && m <= d / 2) continue;   // il registro scrive solo i cambiamenti: un recupero vero passa per valori intermedi
+      // (3) dopo l'arrivo, un salto di oltre un'ora in meno della metà di quel tempo (+4 e mezz'ora dopo +184: Italia FR 8527; 0 a due minuti dall'arrivo e
+      // poi +121: Polonia IC 83174/5) può essere un treno fermo davvero oppure un'altra corsa o un feed che insegue l'orologio: non si può sapere, e un valore
+      // sbagliato in archivio è peggio di nessun valore. Il treno resta SENZA DATO. Una crescita a gradini (TGV 4071: 10, 20, 40 … 240) invece passa.
+      if (after && d != null && m - d > 60 && (t - dT) / 60000 < (m - d) / 2) { amb = true; continue; }
+      gone = 0; seen = true; d = m; dT = t; canc = false;
+      if (t > arr && arr + m * 60000 >= t - 120000) run = t;
     }
+    if (amb) d = null;
     if (d != null || canc) break;   // trovato con questo codice: gli altri non servono
   }
   // L'ULTIMO stato vale (dal 26.11.2026): un treno letto «in orario» prima della partenza e poi soppresso è soppresso (prima contava come arrivato in orario:
