@@ -420,6 +420,19 @@ function far(cs) {
   return false;
 }
 // rows: { cc: [righe] }, pos: { cc: Map stazione → [lat, lon] } → Map riga → [{ cc, r }] (le copie negli altri paesi)
+// treni tenuti senza dato anche con la regola dei due archivi: il valore «vincente» non è credibile (RB56 Bad Bentheim–Coevorden: +40 fisso nel feed olandese su più treni)
+const HOLD = [[['de', 'nl'], /^RB ?56\b|Bentheimer/]];
+const xbHold = (cc, r, cc2, r2) => HOLD.some(([cs, re]) => cs.includes(cc) && cs.includes(cc2) && (re.test(String(r[2])) || re.test(String(r2[2]))));
+// Tratto in comune tra il treno r e la sua copia r2: [partenza dalla fermata prima della prima in comune, arrivo all'ultima in comune] sul treno r, ore d'orario in secondi;
+// null se non ce n'è. Stessa regola di bor (cella di ~5 km e minuto ±1). Serve al prestito dal vivo (tools/xb_build.js, worker/xb.js): il ritardo del
+// vicino vale dalla prima fermata in comune fino a 45 minuti d'orario dopo l'ultima, come nel calcolo notturno (BOR_CARRY).
+function xbWin(r, pa, r2, pb) {
+  if (!pa || !pb) return null;
+  const m = new Set(); for (let i = 4; i + 2 < r2.length; i += 3) { const p = pb.get(xbSid(r2[i])); if (!p) continue; const c = xbCell(p); m.add(c + '|' + Math.floor((r2[3] + r2[i + 1]) / 60)); m.add(c + '|' + Math.floor((r2[3] + r2[i + 2]) / 60)); }
+  let t0 = null, t1 = null;
+  for (let i = 4; i + 2 < r.length; i += 3) { const p = pa.get(xbSid(r[i])); if (!p) continue; const c = xbCell(p); let hit = false; for (const t of [r[3] + r[i + 1], r[3] + r[i + 2]]) for (let d = -1; d <= 1; d++) if (m.has(c + '|' + (Math.floor(t / 60) + d))) hit = true; if (hit) { if (t0 == null) t0 = i > 4 ? r[3] + r[i - 1] : 0; t1 = r[3] + r[i + 1]; } }   // inizio: la partenza dalla fermata PRIMA (da lì la prossima fermata è già in comune); 0 se è in comune già il capolinea di partenza (una partenza in ritardo resta dentro)
+  return t0 == null ? null : [t0, t1];
+}
 function matchPairs(rows, pos) {
   const all = [], cells = new Map(), out = new Map();
   for (const cc in rows) for (const r of rows[cc] || []) {
@@ -623,7 +636,6 @@ async function dayData(ccs, day, dir, noreg) {
   const pipR = (x, y, r) => { let c = false; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) { const xi = r[i], yi = r[i + 1], xj = r[j], yj = r[j + 1]; if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c; } return c; };
   const inCc = (cc, p) => { const o = OUT && OUT[cc]; if (!o || !p) return false; const rings = Array.isArray(o[0]) ? o : [o]; let c = false; for (const r of rings) if (pipR(p[1], p[0], r)) c = !c; return c; };
   // treni tenuti senza dato anche con la regola nuova: il valore «vincente» non è credibile (RB56 Bad Bentheim–Coevorden: +40 fisso nel feed olandese su più treni)
-  const HOLD = [[['de', 'nl'], /^RB ?56\b|Bentheimer/]];
   const fixed = new Map();
   bor.fix = (cc, r) => {
     if (fixed.has(r)) return fixed.get(r);
@@ -651,7 +663,7 @@ async function dayData(ccs, day, dir, noreg) {
         else take = inCc(o.cc, p) && !inCc(cc, p) ? 'b' : 'a';
         if (take === 'b') { dl[j] = b; cur = b; curT = t; ch = true; } else cur = null;
       }
-      if (ch) { res = { dl, d: dl[n - 1], end: dl[n - 1] !== da[n - 1], from: o.cc, hold: HOLD.some(([cs, re]) => cs.includes(cc) && cs.includes(o.cc) && (re.test(String(r[2])) || re.test(String(o.r[2])))) }; break; }
+      if (ch) { res = { dl, d: dl[n - 1], end: dl[n - 1] !== da[n - 1], from: o.cc, hold: xbHold(cc, r, o.cc, o.r) }; break; }
     }
     fixed.set(r, res); return res;
   };
@@ -818,5 +830,5 @@ async function main() {
   console.log('caricato:', r.status, await r.text());
   if (!r.ok) throw new Error('caricamento fallito');
 }
-module.exports = { chAlias, chAdded, parseReg, keysOf, delayOf, finalOf, joinUk, summarize, summarizeCh, gpsDelay, stationsOf, usable, toHour, exactFi, exactSe, exactOf, exactDay, regOf, noStops, exactUk, ukStops, realRows, perStop, perStopReg, far, matchPairs, winEv, plx, setPlx, plxLoad, dedupeTop, ROWOF, dayData, chRows, chLast, chStops, SRC };
+module.exports = { chAlias, chAdded, parseReg, keysOf, delayOf, finalOf, joinUk, summarize, summarizeCh, gpsDelay, stationsOf, usable, toHour, exactFi, exactSe, exactOf, exactDay, regOf, noStops, exactUk, ukStops, realRows, perStop, perStopReg, far, matchPairs, winEv, plx, setPlx, plxLoad, dedupeTop, ROWOF, dayData, chRows, chLast, chStops, SRC, xbHold, xbWin };
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
