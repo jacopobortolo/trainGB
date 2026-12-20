@@ -54,10 +54,14 @@ def fetch(now):
     return None, 0
 
 
+UNK = []      # treni lasciati fuori perché la prossima previsione è «delayed» (ritardo non noto)
+
+
 def delays(raw):
     out = {}
+    del UNK[:]
     for rid, body in TS.findall(raw):
-        last_real, forecast, done = None, None, False
+        last_real, forecast, done, unk = None, None, False, False
         for attrs, inner in LOC.findall(body):
             a = dict(ATTR.findall(attrs))
             plan = {'arr': a.get('pta') or a.get('wta'), 'dep': a.get('ptd') or a.get('wtd'), 'pass': a.get('wtp')}
@@ -69,10 +73,19 @@ def delays(raw):
                 if e.get('at'):
                     last_real, forecast = diff(e['at'], plan[kind]), None
                     done = kind == 'arr'
-                elif e.get('et') and forecast is None:
-                    forecast = diff(e['et'], plan[kind])
+                    unk = False
+                elif e.get('et') and forecast is None and not unk:
+                    # «delayed» / «etUnknown»: Darwin non sa quando il treno passerà e in «et» lascia un orario di comodo (spesso quello
+                    # d'orario): non è un ritardo. Il treno resta fuori dall'istantanea (senza dato) finché non c'è una previsione vera.
+                    if e.get('delayed') == 'true' or e.get('etUnknown') == 'true':
+                        unk = True
+                    else:
+                        forecast = diff(e['et'], plan[kind])
         # «done» resta vero solo se l'ultima fermata ha un arrivo reale: treno arrivato
         if done and forecast is None:
+            continue
+        if unk:
+            UNK.append(rid)
             continue
         d = forecast if forecast is not None else last_real
         if d is not None and -30 < d < 600:
@@ -100,7 +113,7 @@ def main():
     d = delays(raw)
     body = gzip.compress(json.dumps({'ts': ts, 'd': d}, separators=(',', ':')).encode('utf-8'), 9)
     late = sum(1 for v in d.values() if v >= 2)
-    print(len(d), 'treni non arrivati;', late, 'con almeno 2 minuti;', len(body) // 1000, 'kB; istantanea', datetime.fromtimestamp(ts, timezone.utc).strftime('%d.%m %H:%M UTC'))
+    print(len(d), 'treni non arrivati;', late, 'con almeno 2 minuti;', len(UNK), 'con ritardo non noto (delayed), lasciati fuori;', len(body) // 1000, 'kB; istantanea', datetime.fromtimestamp(ts, timezone.utc).strftime('%d.%m %H:%M UTC'))
     key = os.environ.get('SOCIAL_CRON_KEY')
     if key and len(sys.argv) == 1:
         import requests

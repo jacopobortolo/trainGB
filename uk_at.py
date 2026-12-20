@@ -72,6 +72,8 @@ def extract(raw, day=''):
             for kind, ev in EV.findall(inner):
                 e = dict(ATTR.findall(ev))
                 t = e.get('at') or e.get('et')
+                if not e.get('at') and (e.get('delayed') == 'true' or e.get('etUnknown') == 'true'):
+                    continue                    # «delayed»: Darwin non sa l'ora, «et» è un orario di comodo (non è una previsione)
                 if not plan.get(kind) or not t or not re.match(r'\d\d:\d\d', t):
                     continue
                 d = diff(t, plan[kind])
