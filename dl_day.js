@@ -86,6 +86,13 @@ async function plxLoad() {
 function delayOf(cc, r, v, t, pos) {
   if (!v || v[1] === 'C') return null;
   if (GPS[cc]) return pos && typeof v[2] === 'number' && typeof v[3] === 'number' ? gpsDelay(r, v[2], v[3], t, pos) : null;
+  // Ritardo fermata per fermata [[stazione, minuti]…] (Ungheria, dal 20.12.2026: prima si archiviava per tutta la corsa il ritardo alla partenza dal capolinea).
+  // Il feed ha il ritardo VERO delle fermate già fatte e 0 per quelle ancora da fare: all'ora t vale l'ultima fermata raggiunta (prima della partenza: la prima).
+  if (Array.isArray(v[2])) {
+    const m = new Map(v[2].map((x) => [String(x[0]), x[1]])); let cur = null;
+    for (let j = 4; j + 2 < r.length; j += 3) { const x = m.get(String(r[j]).split('#')[0]); if (x == null) continue; if (cur != null && (r[3] + r[j + 1]) * 1000 + Math.max(x, cur) * 60000 > t + 60000) break; cur = x; }   // una fermata futura a 0 non è «raggiunta» finché il ritardo di adesso non la fa passare
+    return typeof cur === 'number' && cur >= -60 && cur <= 600 ? cur : null;
+  }
   if ((cc === 'pl' || cc === 'cz') && v[0] == null && (v[2] != null || (cc === 'pl' && v[4] != null)) && v[3]) {
     let i = -1;
     if (cc === 'pl' && v[2] == null) { for (let j = 4; j + 2 < r.length; j += 3) if (String(r[j]) === String(v[4])) { i = j; break; } }   // WKD: fermata per stazione (worker/pl.js)
@@ -473,11 +480,15 @@ async function dayData(ccs, day, dir, noreg) {
   const rows = {}, pos = {};
   for (const cc of ccs) if (!XB_NO[cc] && S[cc].rows && S[cc].pos) { rows[cc] = S[cc].rows; pos[cc] = S[cc].pos; }
   const pairs = Object.keys(rows).length > 1 ? matchPairs(rows, pos) : new Map();
-  const BOR_CARRY = process.env.BOR_CARRY != null ? +process.env.BOR_CARRY : 30 * 60;   // 0 = senza limite (regola di prima)
+  // 45 minuti dal 20.12.2026 (prima 30). Misurato sul 18.12 dove il treno ha anche il dato proprio: tra 30 e 45 minuti d'orario dopo l'ultima fermata in comune
+  // l'errore è lo stesso che sotto i 30 (84 % entro 3 minuti, 7 % oltre 10); tra 45 e 60 sale (60 % e 17 %). Con 45 hanno un ritardo 110 treni in più al giorno
+  // (Øresundståg fino a Østerport, EC dalla Svizzera fino a Milano).
+  const BOR_CARRY = process.env.BOR_CARRY != null ? +process.env.BOR_CARRY : 45 * 60;   // 0 = senza limite (regola di prima)
   const bor = (cc, r) => {
     const list = pairs.get(r), pa = S[cc] && S[cc].pos; if (!list || !pa || cc === 'ch') return null;
     for (const o of list) {
       const s2 = S[o.cc]; if (!s2 || !s2.pos || (o.cc === 'ch' ? !s2.last : !s2.reg)) continue;
+      if (bor.clash && bor.clash(o.cc, o.r)) continue;   // la copia è in disaccordo con un terzo archivio: non si presta da lì (40 treni il 18.12: NJ 421 prendeva uno 0 olandese)
       const dlB = o.cc === 'ch' ? chStops(o.r, s2.last) : perStop(o.cc, o.r, s2.reg, GPS[o.cc] ? s2.pos : null); if (!dlB || dlB.every((v) => v == null)) continue;
       const m = new Map();   // «cella|minuto» della copia → ritardo lì
       for (let i = 4, j = 0; i + 2 < o.r.length; i += 3, j++) { const p = s2.pos.get(xbSid(o.r[i])); if (!p || dlB[j] == null) continue; const c = xbCell(p); m.set(c + '|' + Math.floor((o.r[3] + o.r[i + 1]) / 60), dlB[j]); m.set(c + '|' + Math.floor((o.r[3] + o.r[i + 2]) / 60), dlB[j]); }

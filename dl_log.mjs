@@ -108,7 +108,7 @@ function readTrips(b, nowS, first = false) {
       const t = varint();
       if (t >>> 3 === 3 && (t & 7) === 2) {
         const uEnd = sub();
-        let id = "", canc = false, last = null, next = null, stt = "", sd = "";
+        let id = "", canc = false, last = null, next = null, stt = "", sd = "", stops = null;
         while (p < uEnd) {
           const u = varint(), uf = u >>> 3;
           if (uf === 1 && (u & 7) === 2) {
@@ -131,26 +131,32 @@ function readTrips(b, nowS, first = false) {
             p = dEnd;
           } else if (uf === 2 && (u & 7) === 2) {
             const sEnd = sub();
-            let a = [null, 0], d = [null, 0];
+            let a = [null, 0], d = [null, 0], sid = "";
             while (p < sEnd) {
               const s = varint(), sf = s >>> 3;
               if (sf === 2 && (s & 7) === 2) a = ev(sub());
               else if (sf === 3 && (s & 7) === 2) d = ev(sub());
-              else skip(s & 7);
+              else if (sf === 4 && (s & 7) === 2 && first === "stops") {
+                const n = varint();
+                sid = dec.decode(b.subarray(p, p + n));
+                p += n;
+              } else skip(s & 7);
             }
             p = sEnd;
             const dl = d[0] != null ? d[0] : a[0], tm = d[1] || a[1];
+            if (first === "stops" && sid && (a[0] != null || d[0] != null)) (stops || (stops = [])).push([sid, a[0] != null ? a[0] : d[0]]);
             if (dl != null) {
               const x = [dl, tm];
               last = x;
-              if (!next && (first ? true : tm > nowS)) next = x;
+              if (!next && first !== "last" && (first ? true : tm > nowS)) next = x;
             }
           } else skip(u & 7);
         }
         p = uEnd;
         if (id) {
-          const c = next || last;
-          out.push({ id, canc, delay: c ? c[0] : null, st: stt, sd });
+          const c = next || last, o = { id, canc, delay: c ? c[0] : null, st: stt, sd };
+          if (stops) o.stops = stops;
+          out.push(o);
         }
       } else skip(t & 7);
     }
@@ -256,7 +262,8 @@ async function hrTrips(env) {
 var UA3 = { "User-Agent": "RailPulse/1.0 (+https://railpulse.ch; railpulse.ch@gmail.com)", "Accept-Encoding": "gzip" };
 var FEEDS = {
   si: { urls: ["https://rt.gtfs.derp.si/sources/ijpp/trip_updates"], prefix: "si:" },
-  sk: { urls: ["https://jbb.ghsq.de/gtfs/zsr/TripUpdates"], prefix: "" },
+  sk: { urls: ["https://jbb.ghsq.de/gtfs/zsr/TripUpdates"], prefix: "", pick: "last" },
+  // il feed elenca solo le fermate GIÀ fatte: vale l'ultima (fino al 20.12.2026 la prima: il ritardo alla partenza per tutta la corsa)
   ro: { urls: ["https://rt.gtfs.baguette.pirnet.si/gtfs-rt/cfr-ro/trip_updates.pb"], num: /-0*(\d+)$/, keep: true, tz: "Europe/Bucharest" },
   pt: { urls: ["https://rt.gtfs.baguette.pirnet.si/gtfs-rt/cp/trip_updates.pb"], idre: /^(\d+)_/, keep: true, tz: "Europe/Lisbon" },
   // CP: l'id e «numero_data»; il codice del nostro orario e il numero
@@ -272,7 +279,9 @@ var FEEDS = {
     return n ? "hr:" + n : null;
   } },
   // HŽPP (dal 24.11.2026): trip_id dell'orario ufficiale («i-tr1052_51») → numero del treno (worker/hr-trips.js, tools/hr_trips.py) = il nostro codice «hr:<numero>»
-  hu: { urls: ["https://jbb.ghsq.de/gtfs/hu/1_198/trip-updates.pb", "https://jbb.ghsq.de/gtfs/hu/1_134/trip-updates.pb"], prefix: "hu:" }
+  // Ungheria: il feed elenca TUTTE le fermate della corsa con il loro ritardo, senza ora: fino al 20.12.2026 si prendeva la prima (= il capolinea di partenza, per
+  // tutta la corsa). Ora il valore porta come quinto elemento [[stazione, ritardo in minuti]…] e chi ha l'orario (pagina, calcolo notturno) sceglie la fermata.
+  hu: { urls: ["https://jbb.ghsq.de/gtfs/hu/1_198/trip-updates.pb", "https://jbb.ghsq.de/gtfs/hu/1_134/trip-updates.pb"], prefix: "hu:", pick: "stops", sid: (x) => x.replace(/_[^_]*$/, "") }
 };
 var KEEP_MS = 10 * 6e4;
 var KEEP_EVERY = 4 * 6e4;
@@ -340,7 +349,7 @@ async function rtxRt(cc, request, url, env, ctx) {
         if (!r.ok) throw new Error(new URL(u).host + " " + r.status);
         const buf = new Uint8Array(await r.arrayBuffer());
         if (buf.length < 30) return;
-        const x = readTrips(buf, Math.floor(Date.now() / 1e3), true);
+        const x = readTrips(buf, Math.floor(Date.now() / 1e3), F.pick || true);
         ok++;
         if (x.ts > ts) ts = x.ts;
         const day = feedDays(x.trips, F.tz || "Europe/Zurich", Date.now());
@@ -365,7 +374,15 @@ async function rtxRt(cc, request, url, env, ctx) {
           } else k = (F.prefix || "") + t.id;
           const o = [null, null, null, t.canc ? "C" : "R"];
           if (!t.canc && t.delay != null && t.delay >= -3600 && t.delay <= 8 * 3600) o[0] = Math.round(t.delay / 60);
-          if (!(d[k] && d[k][0] != null && o[0] == null && !t.canc)) d[k] = o;
+          if (!t.canc && t.stops && F.sid) {
+            const ps = [];
+            for (const [id, dl] of t.stops) if (dl >= -3600 && dl <= 8 * 3600) ps.push([F.sid(id), Math.round(dl / 60)]);
+            if (ps.length) {
+              o[4] = ps;
+              o[0] = null;
+            }
+          }
+          if (!(d[k] && (d[k][0] != null || d[k][4]) && o[0] == null && !o[4] && !t.canc)) d[k] = o;
         }
       } catch (e) {
         err = String(e.message || e).slice(0, 100);
@@ -632,7 +649,7 @@ function readPl(b, nowS) {
         continue;
       }
       const uEnd = sub();
-      let id = "", canc = false;
+      let id = "", canc = false, sd = "";
       const offs = [];
       while (p < uEnd) {
         const u = varint(), uf = u >>> 3;
@@ -643,6 +660,10 @@ function readPl(b, nowS) {
             if (df === 1 && (d & 7) === 2) {
               const n2 = varint();
               id = dec.decode(b.subarray(p, p + n2));
+              p += n2;
+            } else if (df === 3 && (d & 7) === 2) {
+              const n2 = varint();
+              sd = dec.decode(b.subarray(p, p + n2));
               p += n2;
             } else if (df === 4 && (d & 7) === 0) {
               if (varint() === 3) canc = true;
@@ -684,7 +705,7 @@ function readPl(b, nowS) {
         const f0 = stu(0), l0 = stu(n - 1);
         lastSeq = l0[0];
         lastT = l0[1];
-        if (!canc && (f0[1] > nowS + 3 * 3600 || lastT < nowS - 2 * 3600)) {
+        if (f0[1] > nowS + (canc ? 12 : 3) * 3600 || lastT < nowS - 2 * 3600) {
           p = uEnd;
           continue;
         }
@@ -698,6 +719,13 @@ function readPl(b, nowS) {
         if (c[1] >= nowS - 60) {
           nextSeq = c[0];
           nextT = c[1];
+        }
+      }
+      if (canc && !n && /^\d{8}$/.test(sd)) {
+        const dd = (x) => new Date(x * 1e3).toLocaleDateString("sv-SE", { timeZone: "Europe/Warsaw" }).replace(/-/g, "");
+        if (sd !== dd(nowS) && sd !== dd(nowS - 86400) && sd !== dd(nowS + 86400)) {
+          p = uEnd;
+          continue;
         }
       }
       p = uEnd;
@@ -1184,8 +1212,24 @@ var KEEP3 = 90 * 6e4;
 var PAUSE2 = 30 * 6e4;
 var UA10 = "RailPulse/1.0 (railpulse.ch; railpulse.ch@gmail.com)";
 var HEAD3 = { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=60" };
+var viennaOff = () => {
+  const p = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Vienna", hour: "2-digit", hourCycle: "h23", timeZoneName: "shortOffset" }).formatToParts(/* @__PURE__ */ new Date()).find((x) => x.type === "timeZoneName");
+  const m = /([+-])(\d+)(?::(\d+))?/.exec(p ? p.value : "");
+  return m ? (m[1] === "-" ? -1 : 1) * (+m[2] * 60 + +(m[3] || 0)) * 6e4 : 36e5;
+};
+function scBetter(n, o, now) {
+  if (!o) return true;
+  if (n[1] === "C" && o[1] !== "C" && now - o[2] < 12e5) return false;
+  if (o[1] === "C" && n[1] !== "C") return true;
+  if (n[4] != null && n[4] === o[4]) return true;
+  if (n[3] == null || o[3] == null) return true;
+  const np = n[3] < now - 12e4, op = o[3] < now - 12e4;
+  if (np !== op) return op;
+  return np ? n[3] > o[3] : n[3] < o[3];
+}
 function readScotty(xml) {
   const out = {};
+  let off = null;
   for (const m of String(xml).matchAll(/<Journey\s([^>]*?)\/?>/g)) {
     const a = {};
     for (const x of m[1].matchAll(/(\w+)="([^"]*)"/g)) a[x[1]] = x[2];
@@ -1200,14 +1244,16 @@ function readScotty(xml) {
     }
     if (!/^[A-Z]{1,4}$/.test(cat) || !/^\d{1,6}$/.test(num)) continue;
     const d = String(a.delay || "").trim();
+    const fd = /^(\d\d)\.(\d\d)\.(\d{2,4})$/.exec(a.fpDate || ""), ft = /^(\d\d):(\d\d)$/.exec(a.fpTime || "");
+    const at = fd && ft ? Date.UTC(+(fd[3].length === 2 ? "20" + fd[3] : fd[3]), +fd[2] - 1, +fd[1], +ft[1], +ft[2]) - (off == null ? off = viennaOff() : off) : null;
     if (/cancel/i.test(d)) {
-      out[cat + num] = [null, "C"];
+      out[cat + num] = [null, "C", at];
       continue;
     }
     if (d === "-" || d === "") continue;
     let mm = a.e_delay != null && a.e_delay !== "" ? Number(a.e_delay) : Number(d.replace(/[+\s]/g, ""));
     if (!isFinite(mm) || mm < -30 || mm > 360) continue;
-    out[cat + num] = [Math.round(mm), "R"];
+    out[cat + num] = [Math.round(mm), "R", at == null ? null : at + Math.round(mm) * 6e4];
   }
   return out;
 }
@@ -1265,12 +1311,15 @@ async function atRt(request, url, env, ctx, trusted) {
         }
         const b = readScotty(xml);
         ok++;
-        for (const k in b) if (bt === "dep" || !got2[k]) got2[k] = b[k];
+        for (const k in b) {
+          const n2 = [b[k][0], b[k][1], now, b[k][2] == null ? null : b[k][2], h[0] + bt];
+          if (scBetter(n2, got2[k], now)) got2[k] = n2;
+        }
       } catch (e) {
         st.err = "net";
       }
     }));
-    for (const k in got2) st.d[k] = [got2[k][0], got2[k][1], now];
+    for (const k in got2) if (scBetter(got2[k], st.d[k], now)) st.d[k] = got2[k];
     st.g = g + (log ? 2 : 1);
     if (block) st.pause = now + PAUSE2;
     if (!ok && !block) {
@@ -1438,7 +1487,7 @@ var GPS = /* @__PURE__ */ new Set(["gr", "ee"]);
 for (const cc of ["si", "sk", "ro", "pt", "hu", "hr"]) H[cc] = (r, u, e, c) => rtxRt(cc, r, u, e, c);
 var D1 = { de: "tt:de-rt", it: "tt:it-rt", dk: "tt:dk-rt", lv: "tt:lv-rt", uk: "tt:uk-rt", no: "tt:no-rt" };
 var GROUPS = [["es", "si", "sk", "ie"], ["fr", "bg", "lu", "be"], ["nl", "ro", "fi", "hr"], ["pl", "gr", "at"], ["cz", "pt", "hu", "ee"], ["de", "it", "dk", "lv", "uk", "no"], ["se", "at"]];
-var KEEP_MS2 = 10 * 864e5;
+var KEEP_MS2 = 30 * 864e5;
 function ukBoardDelays(rows, now) {
   const out = {}, seen = {};
   for (const r of rows || []) {
@@ -1453,6 +1502,10 @@ function ukBoardDelays(rows, now) {
       if (!t || !t.k || !Array.isArray(t.s) || !t.s.length || (seen[t.k] || 0) > r.ts) continue;
       if (t.c) {
         if (!seen[t.k]) out["b:" + t.k] = [null, null, null, "C"];
+        continue;
+      }
+      if (t.u) {
+        if (!seen[t.k]) out["b:" + t.k] = [null, null, null, "R"];
         continue;
       }
       let x = t.s.find((p) => p[2] * 1e3 > now) || t.s[t.s.length - 1];
@@ -1792,20 +1845,23 @@ function trainsOf(d, now = Date.now()) {
     }
     const p0 = londonTs(s.std || s.sta, now);
     if (p0 == null) continue;
-    const e0 = expectedOf(s.std ? s.etd : s.eta, p0, false).expected;
+    const x0 = expectedOf(s.std ? s.etd : s.eta, p0, false), e0 = x0.expected;
     const stops = [];
     const add = (c) => {
       if (c.isCancelled) return;
       const pl = londonTs(c.st, p0);
       if (pl == null) return;
-      stops.push([c.crs, Math.round(pl / 1e3), Math.round(expectedOf(c.at || c.et, pl, false).expected / 1e3)]);
+      const x = expectedOf(c.at || c.et, pl, false);
+      stops.push([c.crs, Math.round(pl / 1e3), Math.round(x.expected / 1e3), x.late ? 1 : 0]);
     };
     for (const c of pts(s.previousCallingPoints)) add(c);
-    stops.push([d.crs, Math.round(p0 / 1e3), Math.round(e0 / 1e3)]);
+    stops.push([d.crs, Math.round(p0 / 1e3), Math.round(e0 / 1e3), x0.late ? 1 : 0]);
     for (const c of pts(s.subsequentCallingPoints)) add(c);
     if (stops.length < 2) continue;
     const last = stops[stops.length - 1];
-    out.push({ k: (s.operatorCode || "") + "|" + last[0] + "|" + last[1], op: s.operatorCode || "", to: ((s.destination || [])[0] || {}).locationName || "", s: stops });
+    const nx = stops.find((q) => q[2] * 1e3 > now) || last, o = { k: (s.operatorCode || "") + "|" + last[0] + "|" + last[1], op: s.operatorCode || "", to: ((s.destination || [])[0] || {}).locationName || "", s: stops.map((q) => [q[0], q[1], q[2]]) };
+    if (nx[3]) o.u = 1;
+    out.push(o);
   }
   return out;
 }

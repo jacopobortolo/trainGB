@@ -70,6 +70,10 @@ def main():
         if len(calls) < 2:
             continue
         tx = lambda c, t: (c.find(NS + t).text if c.find(NS + t) is not None else None)
+        # Ora reale (o prevista) e ora d'orario DELLO STESSO TIPO: partenza con partenza, altrimenti arrivo con arrivo. Fino al 20.12.2026 si confrontava
+        # l'arrivo reale con la partenza d'orario quando il treno era fermo in stazione: il ritardo risultava negativo quanto la sosta (ICN 1959: -24, 0, -25
+        # con soste di 25 e 32 minuti) e un treno in ritardo sembrava in orario.
+        pair = lambda c, kind: next(((x, y) for x, y in ((tx(c, kind + k + 'Time'), tx(c, 'Aimed' + k + 'Time')) for k in ('Departure', 'Arrival')) if x and y), (None, None))
         f, l = calls[0], calls[-1]
         t0 = tx(f, 'AimedDepartureTime') or tx(f, 'AimedArrivalTime')
         if not t0:
@@ -89,15 +93,13 @@ def main():
         hit += 1
         delay = None
         for c in reversed(calls):   # ultima fermata con un'ora effettiva, altrimenti la prima prevista
-            a = tx(c, 'ActualDepartureTime') or tx(c, 'ActualArrivalTime')
-            p = tx(c, 'AimedDepartureTime') or tx(c, 'AimedArrivalTime')
+            a, p = pair(c, 'Actual')
             if a and p:
                 delay = round((dt.datetime.fromisoformat(a) - dt.datetime.fromisoformat(p)).total_seconds() / 60)
                 break
         if delay is None:
             for c in calls:
-                e = tx(c, 'ExpectedDepartureTime') or tx(c, 'ExpectedArrivalTime')
-                p = tx(c, 'AimedDepartureTime') or tx(c, 'AimedArrivalTime')
+                e, p = pair(c, 'Expected')
                 if e and p:
                     delay = round((dt.datetime.fromisoformat(e) - dt.datetime.fromisoformat(p)).total_seconds() / 60)
                     break
@@ -162,6 +164,8 @@ def trenitalia_rt(d, nums, deps=None, feed=None, now=None):
             if ev.get('delay') is None:
                 continue
             delay = round(ev['delay'] / 60)
+            if s.get('departure') and delay < 0:
+                delay = 0   # un treno non parte in anticipo di minuti: nel feed e un orario sfasato, non un anticipo (dal 20.12.2026)
             if int(ev.get('time') or 0) >= now:
                 break
         if delay is not None and -60 <= delay <= 360:
