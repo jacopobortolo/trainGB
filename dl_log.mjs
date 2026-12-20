@@ -1643,7 +1643,10 @@ async function current(cc, env, ctx) {
   const r = await H[cc](new Request(url, { headers: { "User-Agent": "railpulse-log" } }), url, env, ctx);
   if (!r.ok) throw new Error("HTTP " + r.status);
   const j = await r.json(), d = j.d || {};
-  if (j.s) for (const k in j.s) d["s:" + k] = j.s[k];
+  if (j.s) for (const k in j.s) {
+    const x = j.s[k];
+    d["s:" + k] = Array.isArray(x) && x.length === 2 ? [x[0], null, null, x[1]] : x;
+  }
   return d;
 }
 async function one(cc, env, ctx, now, st) {

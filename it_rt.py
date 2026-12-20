@@ -90,6 +90,11 @@ def main():
                 break
         if not code:
             continue
+        # La corsa del messaggio deve essere una delle nostre con quel numero (dal 20.12.2026): la sua prima fermata cade tra 10 minuti prima della partenza
+        # dal capolinea e 20 ore dopo. Il numero da solo abbinava anche la corsa di un altro giorno: 48 treni al giorno ricevevano ritardi a corsa finita.
+        t0s = minute * 60
+        if code in deps and not any(x - 600 <= t0s <= x + 72000 for x in deps[code]):
+            continue
         hit += 1
         delay = None
         for c in reversed(calls):   # ultima fermata con un'ora effettiva, altrimenti la prima prevista

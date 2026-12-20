@@ -95,6 +95,13 @@ function delayOf(cc, r, v, t, pos) {
   if (GPS[cc]) return pos && typeof v[2] === 'number' && typeof v[3] === 'number' ? gpsDelay(r, v[2], v[3], t, pos) : null;
   // Ritardo fermata per fermata [[stazione, minuti]…] (Ungheria, dal 20.12.2026: prima si archiviava per tutta la corsa il ritardo alla partenza dal capolinea).
   // Il feed ha il ritardo VERO delle fermate già fatte e 0 per quelle ancora da fare: all'ora t vale l'ultima fermata raggiunta (prima della partenza: la prima).
+  // FGC (Catalogna): [piattaforma, ora prevista] della prossima fermata, come dal vivo (fgcDelay in js/es-data.js). Fino al 20.12.2026 nel calcolo notturno
+  // mancava: 798 treni al giorno con il ritardo sulla mappa e nessuno nello storico.
+  if (Array.isArray(v[2]) && !Array.isArray(v[2][0])) {
+    const id = 'FGC_' + String(v[2][0]).replace(/\d+$/, '');
+    for (let j = 4; j + 2 < r.length; j += 3) if (String(r[j]) === id) { const m = Math.round((v[2][1] - (r[3] + (j === 4 ? r[j + 2] : r[j + 1]))) / 60); return m >= -60 && m <= 180 ? m : null; }
+    return null;
+  }
   if (Array.isArray(v[2])) {
     const m = new Map(v[2].map((x) => [String(x[0]), x[1]])); let cur = null;
     for (let j = 4; j + 2 < r.length; j += 3) { const x = m.get(String(r[j]).split('#')[0]); if (x == null) continue; if (cur != null && (r[3] + r[j + 1]) * 1000 + Math.max(x, cur) * 60000 > t + 60000) break; cur = x; }   // una fermata futura a 0 non è «raggiunta» finché il ritardo di adesso non la fa passare
