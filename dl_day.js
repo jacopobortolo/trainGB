@@ -438,6 +438,15 @@ function far(cs) {
 }
 // rows: { cc: [righe] }, pos: { cc: Map stazione → [lat, lon] } → Map riga → [{ cc, r }] (le copie negli altri paesi)
 // treni tenuti senza dato anche con la regola dei due archivi: il valore «vincente» non è credibile (RB56 Bad Bentheim–Coevorden: +40 fisso nel feed olandese su più treni)
+// Treni per cui il feed del paese non ha informazioni e scrive sempre 0 (21.12.2026): «DB Stoptrein» nel feed olandese (RB51 Dortmund–Enschede e RB64
+// Münster–Enschede; sul 18.12 70 treni, mai un valore diverso da 0, mentre l'archivio tedesco li ha tutti, 16 con 3+ minuti, uno con +24). Il loro ritardo
+// olandese si toglie (la soppressione resta): restano senza dato proprio e prendono quello del paese vicino (bor).
+const NOINFO = { nl: /^DB Stoptrein / };
+function noInfo(cc, rows, reg) {
+  const re = NOINFO[cc]; if (!re || !reg || !reg.get) return 0; let n = 0;
+  for (const r of rows) { if (!Array.isArray(r) || !re.test(String(r[2]))) continue; for (const k of keysOf(cc, r)) { const ev = reg.get(k); if (!ev || ev.noinfo) continue; reg.set(k, Object.assign(ev.map((e) => (e[1] && e[1][1] !== 'C' ? [e[0], [null].concat(e[1].slice(1))] : e)), { noinfo: true })); n++; } }
+  return n;
+}
 const HOLD = [[['de', 'nl'], /^RB ?56\b|Bentheimer/]];
 const xbHold = (cc, r, cc2, r2) => HOLD.some(([cs, re]) => cs.includes(cc) && cs.includes(cc2) && (re.test(String(r[2])) || re.test(String(r2[2]))));
 // Tratto in comune tra il treno r e la sua copia r2: [partenza dalla fermata prima della prima in comune, arrivo all'ultima in comune] sul treno r, ore d'orario in secondi;
@@ -594,7 +603,7 @@ async function dayData(ccs, day, dir, noreg) {
     try {
       s.tt = dir ? JSON.parse(fs.readFileSync(path.join(dir, 'tt-' + cc + '.json'), 'utf8')) : await (await get(SITE + '/api/live/tt/' + (cc === 'ch' ? day + '?c=2' : cc + '-' + day + '?v=1'))).json();
       s.text = noreg ? '' : dir ? fs.readFileSync(path.join(dir, 'reg-' + cc + '.txt'), 'utf8') : await (await get(SITE + '/api/social/dl/' + cc + '/day/' + day + '?to=' + toHour(day), true)).text();
-      if (cc !== 'ch') { s.rows = realRows(cc, s.tt.t); s.reg = await regOf(cc, s.text, day, dir); try { s.pos = await stationsOf(cc); } catch (e) { s.pos = null; } }
+      if (cc !== 'ch') { s.rows = realRows(cc, s.tt.t); s.reg = await regOf(cc, s.text, day, dir); noInfo(cc, s.rows, s.reg); try { s.pos = await stationsOf(cc); } catch (e) { s.pos = null; } }
       else {
         // orario del giorno dopo: serve a ritrovare i treni quando il feed cambia versione dell'orario a metà giornata (chAlias)
         if (!dir) try { const nd = new Date(Date.UTC(+day.slice(0, 4), +day.slice(4, 6) - 1, +day.slice(6, 8)) + 86400000).toISOString().slice(0, 10).replace(/-/g, ''); const r2 = await get(SITE + '/api/live/tt/' + nd + '?c=2'); s.tt.next = await r2.json(); } catch (e) { /* senza: resta l'abbinamento per id */ }
@@ -849,5 +858,5 @@ async function main() {
   console.log('caricato:', r.status, await r.text());
   if (!r.ok) throw new Error('caricamento fallito');
 }
-module.exports = { chAlias, chAdded, parseReg, keysOf, delayOf, finalOf, joinUk, summarize, summarizeCh, gpsDelay, stationsOf, usable, toHour, exactFi, exactSe, exactOf, exactDay, regOf, noStops, exactUk, ukStops, realRows, perStop, perStopReg, far, matchPairs, winEv, plx, setPlx, plxLoad, dedupeTop, ROWOF, dayData, chRows, chLast, chStops, SRC, xbHold, xbWin };
+module.exports = { noInfo, chAlias, chAdded, parseReg, keysOf, delayOf, finalOf, joinUk, summarize, summarizeCh, gpsDelay, stationsOf, usable, toHour, exactFi, exactSe, exactOf, exactDay, regOf, noStops, exactUk, ukStops, realRows, perStop, perStopReg, far, matchPairs, winEv, plx, setPlx, plxLoad, dedupeTop, ROWOF, dayData, chRows, chLast, chStops, SRC, xbHold, xbWin };
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
