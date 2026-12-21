@@ -273,9 +273,18 @@ function despike(ev) {
   }
   return out ? out.filter(Boolean) : ev;
 }
-function winEv(ev, dep0) {
+// Stato iniziale: l'ultimo evento delle 12 ore prima della partenza. Paesi Bassi 40 ore (dal 21.12.2026): il feed di OVapi elenca i treni di tutto il giorno
+// (e di parte di domani) con 0 minuti e li tiene tra una corsa e l'altra, quindi un treno sempre in orario ha nel registro un solo «0», scritto anche più
+// di 12 ore prima (di solito quando lo stato del registro riparte): la quota dei treni olandesi col dato cambiava ogni giorno secondo l'ora di quell'evento
+// (18.12: 82 %, 20.12: 63 %; con 40 ore 89 e 90 %, tutti i recuperati a 0 o soppressi in anticipo). Dal 21.12 il registro riscrive lo stato olandese ogni
+// 6 ore (HEART in log/index.js), quindi le 40 ore servono solo ai giorni prima. Non per tutti i paesi: in Gran Bretagna le chiavi delle bacheche si ripetono
+// ogni giorno e con 48 ore lo stato di ieri copriva il treno di oggi (18.12: 14 valori abbassati, uno da +94 a 0). PRE_H (ambiente) per misurare.
+const PRE_CC = { nl: 40 };
+const preMs = (cc) => (process.env.PRE_H != null ? +process.env.PRE_H : PRE_CC[cc] || 12) * 3600000;
+function winEv(ev, dep0, cc) {
+  const PRE_MS = preMs(cc);
   let pre = null, i = 0;
-  while (i < ev.length && ev[i][0] < dep0 - 3600000) { pre = ev[i][0] >= dep0 - 12 * 3600000 ? ev[i] : null; i++; }
+  while (i < ev.length && ev[i][0] < dep0 - 3600000) { pre = ev[i][0] >= dep0 - PRE_MS ? ev[i] : null; i++; }
   const rest = despike(i ? ev.slice(i) : ev);
   return pre && pre[1] ? [[dep0 - 3600000, pre[1]]].concat(rest) : rest;
 }
@@ -317,7 +326,7 @@ function finalReg(cc, r, reg, pos) {
   let d = null, dT = 0, canc = false, seen = false, gone = 0, run = 0, out = 0, amb = false, ranT = 0, cut = false;   // run = ultimo istante (dopo l'arrivo previsto) in cui il treno risultava ancora in viaggio
   for (const k of keysOf(cc, r)) {
     const ev0 = reg.get(k); if (!ev0) continue;
-    const ev = winEv(ev0, dep0);
+    const ev = winEv(ev0, dep0, cc);
     out = 0; amb = false; run = 0; dT = 0; ranT = 0; cut = false;
     // ritardi calcolati una volta sola, e senza la coda che «insegue l'orologio» dopo l'arrivo (chaseCut)
     const M = ev.map(([t, v]) => (v && v[1] !== 'C' && t >= dep0 - 3600000 && t <= arr + LATE_MS ? delayOf(cc, r, v, t, pos) : null)), drop = chaseCut(ev, M, arr);
@@ -382,7 +391,7 @@ function perStopReg(cc, r, reg, pos) {
   const n = Math.floor((r.length - 4) / 3), dep0 = (r[3] + r[6]) * 1000; let first = null;
   for (const k of keysOf(cc, r)) {
     const ev0 = reg.get(k); if (!ev0) continue;
-    const ev = winEv(ev0, dep0);
+    const ev = winEv(ev0, dep0, cc);
     const dl = new Array(n).fill(null); let cur = null, e = 0, seen = false, gone = 0;
     for (let j = 0; j < n; j++) {
       const i = 4 + 3 * j, sched = (r[3] + (j === 0 ? r[i + 2] : r[i + 1])) * 1000;

@@ -572,6 +572,28 @@ async function esRt(request, url, env, ctx) {
 // worker/nl.js
 var URL_TU2 = "https://gtfs.ovapi.nl/nl/trainUpdates.pb";
 var UA5 = { "User-Agent": "RailPulse/1.0 (+https://railpulse.ch; railpulse.ch@gmail.com)", "Accept-Encoding": "gzip" };
+function pickRun(trips, nowMs) {
+  const start = (t) => {
+    const m = /^(\d{4})(\d{2})(\d{2})$/.exec(t.sd || ""), h = /^(\d+):(\d{2})/.exec(t.st || "");
+    return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) + (h ? (+h[1] * 60 + +h[2]) * 6e4 : 0) - 36e5 : null;
+  };
+  const by = /* @__PURE__ */ new Map();
+  for (const t of trips) {
+    const a = by.get(t.id);
+    if (!a) {
+      by.set(t.id, t);
+      continue;
+    }
+    const sa = start(a), sb = start(t);
+    if (sa == null || sb == null) {
+      by.set(t.id, t);
+      continue;
+    }
+    const lim = nowMs + 72e5, oa = sa <= lim, ob = sb <= lim;
+    if (oa && ob ? sb > sa : oa !== ob ? ob : sb < sa) by.set(t.id, t);
+  }
+  return [...by.values()];
+}
 async function nlRt(request, url, env, ctx) {
   const cache = caches.default, key = new Request(url.origin + "/api/nl/rt?v=1");
   const hit = await cache.match(key);
@@ -583,7 +605,7 @@ async function nlRt(request, url, env, ctx) {
     if (!r.ok) throw new Error("OVapi " + r.status);
     const { ts, trips } = readTrips(new Uint8Array(await r.arrayBuffer()), Math.floor(Date.now() / 1e3));
     const d = {};
-    for (const t of trips) {
+    for (const t of pickRun(trips, Date.now())) {
       const o = d[t.id] = [null, null, null, t.canc ? "C" : "R"];
       if (!t.canc && t.delay != null && t.delay >= -3600 && t.delay <= 8 * 3600) o[0] = Math.round(t.delay / 60);
     }
@@ -1534,6 +1556,9 @@ async function ukBoards(env) {
   const d = ukBoardDelays(rs && rs.results, Date.now());
   return Object.keys(d).length ? d : null;
 }
+var HEART = /* @__PURE__ */ new Set(["nl"]);
+var HEART_MS = 6 * 36e5;
+var heartFull = (cc, prevTs, now) => HEART.has(cc) && !!prevTs && Math.floor(prevTs / HEART_MS) !== Math.floor(now / HEART_MS);
 function valOf(v, gps) {
   if (!Array.isArray(v)) return JSON.stringify([v == null ? null : v]);
   const o = [v[0] == null ? null : v[0], v[3] || "R"];
@@ -1692,9 +1717,11 @@ async function one(cc, env, ctx, now, st) {
       return;
     }
     const hour = new Date(now).toISOString().replace(/[-T:]/g, "").slice(0, 10), sec = Math.floor(now / 1e3 % 3600);
-    const { lines, next } = diff(prev, cur, sec);
-    if (old && !d.merge) {
-      for (const k in old) if (!(k in cur)) lines.push(sec + "	" + k + "	-");
+    const full = !d.merge && !old && heartFull(cc, row && row.ts, now);
+    const { lines, next } = diff(full ? {} : prev, cur, sec);
+    if ((old || full) && !d.merge) {
+      const was = old || prev;
+      for (const k in was) if (!(k in cur)) lines.push(sec + "	" + k + "	-");
     }
     const ops = [env.DB.prepare("INSERT INTO live (k, ts, body) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET ts = excluded.ts, body = excluded.body").bind("dl:p:" + cc, now, JSON.stringify(next))];
     if (lines.length) await (env.LOGDB || env.DB).prepare("INSERT INTO live (k, ts, body) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET ts = excluded.ts, body = live.body || excluded.body").bind("dl:" + cc + ":" + hour, now, lines.join("\n") + "\n").run();
