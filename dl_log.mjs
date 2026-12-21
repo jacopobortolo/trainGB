@@ -529,6 +529,9 @@ async function esRt(request, url, env, ctx) {
         if (dl != null && isFinite(dl)) {
           let x = dl < -43200 ? dl + 86400 : dl;
           if (x >= -3600 && x <= 8 * 3600) o[0] = Math.round(x / 60);
+        } else {
+          const tm = su.arrival && su.arrival.time != null ? +su.arrival.time : su.departure && su.departure.time != null ? +su.departure.time : null;
+          if (tm && isFinite(tm) && su.stopId != null) o[4] = [String(su.stopId), tm];
         }
       }
     }

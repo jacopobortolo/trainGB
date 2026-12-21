@@ -115,8 +115,8 @@ function delayOf(cc, r, v, t, pos) {
   // FGC (Catalogna): [piattaforma, ora prevista] della prossima fermata, come dal vivo (fgcDelay in js/es-data.js). Fino al 20.12.2026 nel calcolo notturno
   // mancava: 798 treni al giorno con il ritardo sulla mappa e nessuno nello storico.
   if (Array.isArray(v[2]) && !Array.isArray(v[2][0])) {
-    const id = 'FGC_' + String(v[2][0]).replace(/\d+$/, '');
-    for (let j = 4; j + 2 < r.length; j += 3) if (String(r[j]) === id) { const m = Math.round((v[2][1] - (r[3] + (j === 4 ? r[j + 2] : r[j + 1]))) / 60); return m >= -60 && m <= 180 ? m : null; }
+    const raw = String(v[2][0]), id = 'FGC_' + raw.replace(/\d+$/, '');   // Cercanías (dal 21.12.2026): la fermata com'è; FGC: piattaforma → stazione
+    for (const want of [raw, id]) for (let j = 4; j + 2 < r.length; j += 3) if (String(r[j]) === want) { const m = Math.round((v[2][1] - (r[3] + (j === 4 ? r[j + 2] : r[j + 1]))) / 60); return m >= -60 && m <= 480 ? m : null; }
     return null;
   }
   if (Array.isArray(v[2])) {
