@@ -112,18 +112,21 @@ function trainsDay(cc, rows, reg, pos, bor) {
 }
 // Svizzera: orario ?c=2 (stops [uic, nome, lat, lon]; trips [linea, categoria, destinazione, trip_id, [indice fermata, arrivo, partenza, seq …]] in secondi
 // dalla mezzanotte di Zurigo) e registro degli arrivi (righe ["trip_id|AAAAMMGG", ora del feed, soppressa, [[seq, ritardo s], …]])
-function trainsCh(tt, text, day) {
+function trainsCh(tt, text, day, bor, rows) {
+  const rowOf = bor && rows ? new Map(rows.map((r) => [String(r[0]).slice(3), r])) : null;   // treni che il feed svizzero non ha: ritardo dalla copia nel paese vicino (dal 22.12.2026)
   const last = D.chLast(text, day, tt);   // con le corse aggiunte riportate al treno dell'orario (tools/dl_day.js, chAdded)
   const utc = Date.UTC(+day.slice(0, 4), +day.slice(4, 6) - 1, +day.slice(6, 8));
   const mid = utc - +new Date(utc).toLocaleString('en-GB', { timeZone: 'Europe/Zurich', hour: '2-digit', hour12: false }) * 3600000;
   const S = tt.stops || [], out = [];
   for (const t of tt.trips || []) {
     if (t[1] === 'BAT') continue;
-    const x = last.get(String(t[3])); if (!x) continue;
+    let x = last.get(String(t[3])), nb = null;
+    if (!x || (!x[2] && !(x[3] || []).length)) { const r = rowOf && rowOf.get(String(t[3])); nb = r ? bor('ch', r) : null; if (!nb) continue; x = null; }
     const f = t[4] || [], ids = [], tm = [], td = [], seqs = [];
     for (let i = 0; i + 3 < f.length; i += 4) { const s = S[f[i]]; ids.push(String(s ? s[0] : f[i])); tm.push(trnHm('ch', mid + (i === 0 ? f[i + 2] : f[i + 1]) * 1000)); td.push(trnHm('ch', mid + f[i + 2] * 1000)); seqs.push(f[i + 3]); }
     if (ids.length < 2) continue;
     const o = ids[0], d = ids[ids.length - 1], base = { k: trnKey(o, tm[0], d), sh: trnShard('ch', o, d), n: String(t[0] || t[1] || ''), ids, tm, td };
+    if (nb) { if (nb.dl.length === ids.length && nb.d >= -60 && nb.d <= 600) out.push({ ...base, f: nb.d, c: false, dl: nb.dl }); continue; }
     if (x[2]) { out.push({ ...base, f: -999, c: true, dl: null }); continue; }
     const bySeq = new Map((x[3] || []).map((q) => [q[0], Math.round(q[1] / 60)])), dl = []; let cur = null;
     for (const q of seqs) { if (bySeq.has(q)) cur = bySeq.get(q); dl.push(cur); }
@@ -663,7 +666,7 @@ async function main() {
     if (!idxOnly) try {
       const q = DAY.S[cc]; if (q.err) throw q.err;
       const tt = q.tt;
-      list = cc === 'ch' ? trainsCh(tt, q.text, day) : trainsDay(cc, q.rows, q.reg, cc === 'gr' || cc === 'ee' ? q.pos : null, DAY.bor);
+      list = cc === 'ch' ? trainsCh(tt, q.text, day, DAY.bor, q.rows) : trainsDay(cc, q.rows, q.reg, cc === 'gr' || cc === 'ee' ? q.pos : null, DAY.bor);
       if (cc !== 'ch') nodL = trainsDay.nod || [];
       rows = cc === 'ch' ? (tt.trips || []).filter((t) => t[1] !== 'BAT').length : q.rows.length;
       // meno del 15 % dei treni con un dato = orario o feed rotti quel giorno (come in dl_day.js): quel giorno non entra

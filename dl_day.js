@@ -670,7 +670,7 @@ async function dayData(ccs, day, dir, noreg) {
   // (Øresundståg fino a Østerport, EC dalla Svizzera fino a Milano).
   const BOR_CARRY = process.env.BOR_CARRY != null ? +process.env.BOR_CARRY : 45 * 60;   // 0 = senza limite (regola di prima)
   const bor = (cc, r) => {
-    const list = pairs.get(r), pa = S[cc] && S[cc].pos; if (!list || !pa || cc === 'ch') return null;
+    const list = pairs.get(r), pa = S[cc] && S[cc].pos; if (!list || !pa) return null;
     for (const o of list) {
       const s2 = S[o.cc]; if (!s2 || !s2.pos || (o.cc === 'ch' ? !s2.last : !s2.reg)) continue;
       const fx = bor.fix ? bor.fix(o.cc, o.r) : null; if (fx && fx.hold) continue;   // la copia da cui si presta è già corretta con il terzo archivio (prima: se in disaccordo non si prestava)
@@ -814,19 +814,25 @@ function summarize(cc, rows, reg, pos, bor) {
 }
 // Svizzera: orario del giorno (/api/live/tt/<giorno>?c=2: trips [linea, categoria, destinazione, trip_id, fermate]) e registro degli arrivi
 //  (righe JSON ["trip_id|AAAAMMGG", ora del feed, soppressa, [[stop_sequence, ritardo di arrivo in s], …]]): ritardo = quello dell'ultima fermata nell'ultimo stato
-function summarizeCh(tt, text, day) {
+// bor, rows (dal 22.12.2026): un treno che il feed svizzero non ha (TER francesi a Ginevra e Basilea, RB tedeschi a Sciaffusa, ICE e TGV: ~650 al giorno)
+// prende il ritardo dalla copia nell'orario del paese vicino, come gli altri paesi (dayData, bor). Solo se manca il dato svizzero.
+function summarizeCh(tt, text, day, bor, rows) {
   const last = chLast(text, day, tt);   // con le corse aggiunte riportate al treno dell'orario (chAdded)
   const trips = (tt.trips || []).filter((t) => t[1] !== 'BAT');   // battelli fuori: sono statistiche dei treni
   const s = [trips.length, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], top = [];
+  const rowOf = bor && rows ? new Map(rows.map((r) => [String(r[0]).slice(3), r])) : null; let nb = 0;
   for (const t of trips) {
-    const x = last.get(String(t[3])); if (!x) continue;
-    if (x[2]) { s[2]++; continue; }
-    const st = x[3] || []; if (!st.length) continue;
-    const d = Math.round(st[st.length - 1][1] / 60); if (d < -60 || d > 600) continue;
+    const x = last.get(String(t[3]));
+    if (x && x[2]) { s[2]++; continue; }
+    const st = (x && x[3]) || []; let d;
+    if (st.length) d = Math.round(st[st.length - 1][1] / 60);
+    else { const r = rowOf && rowOf.get(String(t[3])), b = r ? bor('ch', r) : null; if (!b) continue; d = b.d; nb++; }
+    if (d < -60 || d > 600) continue;
     const f = t[4] || [], S = tt.stops || [], sid = (q) => String(S[q] ? S[q][0] : q);
     let key = '';
     if (TRN && f.length >= 8) { const utc = Date.UTC(+day.slice(0, 4), +day.slice(4, 6) - 1, +day.slice(6, 8)), mid = utc - +new Date(utc).toLocaleString('en-GB', { timeZone: 'Europe/Zurich', hour: '2-digit', hour12: false }) * 3600000; key = TRN.key(sid(f[0]), TRN.hm('ch', mid + f[2] * 1000), sid(f[f.length - 4])); }
-    add(s, top, d, ['ch', String(t[0] || t[1] || ''), String(t[2] || '')], key);
+    const n0 = top.length; add(s, top, d, ['ch', String(t[0] || t[1] || ''), String(t[2] || '')], key);
+    if (top.length > n0 && rowOf && rowOf.get(String(t[3]))) ROWOF.set(top[n0], rowOf.get(String(t[3])));   // per togliere i doppioni di confine dai ritardi più grandi (dedupeTop)
   }
   if (last.extra && last.extra.length) {   // treni straordinari senza treno dell'orario: contati come treni in più
     const nm = new Map((tt.stops || []).map((q) => [String(q[0]), q[1]]));
@@ -837,7 +843,7 @@ function summarizeCh(tt, text, day) {
       add(s, top, d, ['ch', e.n, String(nm.get(z) || '')], TRN ? TRN.key(o, TRN.hm('ch', e.s[0][1] * 1000), z) : '');
     }
   }
-  return { s, top };
+  return { s, top, nb };
 }
 // fermate di un paese (js/<paese>-stations.js: «id|nome|lat|lon»): dalla cartella del sito se c'è, altrimenti da railpulse.ch
 async function stationsOf(cc) {
@@ -886,7 +892,7 @@ async function main() {
   for (const cc of ccs) {
     try {
       const q = DAY.S[cc]; if (q.err) throw q.err;
-      const x = cc === 'ch' ? summarizeCh(q.tt, q.text, day) : summarize(cc, q.rows, q.reg, GPS[cc] ? q.pos : null, DAY.bor);
+      const x = cc === 'ch' ? summarizeCh(q.tt, q.text, day, DAY.bor, q.rows) : summarize(cc, q.rows, q.reg, GPS[cc] ? q.pos : null, DAY.bor);
       nbor += x.nb || 0; nclash += x.nc || 0;
       // meno del 15 % dei treni dell'orario con un dato = orario o feed rotti quel giorno (23.11: Spagna 6 su 3267, Irlanda e Grecia 0): il paese non entra, numeri sbagliati no
       if (!usable(x.s)) { console.log(cc, 'escluso: solo', x.s[1] + x.s[2], 'treni con un dato su', x.s[0]); continue; }
