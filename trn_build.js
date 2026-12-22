@@ -68,6 +68,8 @@ const dayNum = (d) => Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8
 // ritardo (minuti) a ogni fermata: in tools/dl_day.js (perStop), perché serve anche al prestito dal paese vicino
 const perStop = D.perStop;
 // Germania: l'orario di gtfs.de ha solo la linea («RE17»); il numero del treno arriva da DB OpenBoards (tools/de_rt.py) come terzo campo del valore nel registro
+// numero del treno dal nome di un altro archivio, ripulito («IC 54110/1 Heweliusz (P03)» → 54110): per il numero preso dal paese vicino (D.pairNum)
+const nbNum = (c2, nm) => { const m = String(trnShow(c2, nm) || '').replace(/^[^|]*\|/, '').match(/(\d+)(?:\/\d+)?\D*$/); return m ? +m[1] : null; };
 function numOf(cc, r, reg) {
   if (cc === 'no') { const m = /^no:(VYG|GOA|SJN):ServiceJourney:(\d+)[-_]/.exec(String(r[0])); return m ? +m[2] : null; }   // Norvegia: il nome è la linea («F4»), il numero sta nel codice → «F4 601» (dal 25.11.2026)
   if (cc === 'pt') { const m = /^(\d{1,6})$/.exec(String(r[0]).trim()); return m ? +m[1] : null; }   // Portogallo: il codice della corsa è il numero del treno CP («AP 120»; dal 17.12.2026), nel nome c'è solo la categoria
@@ -94,7 +96,7 @@ function trainsDay(cc, rows, reg, pos, bor) {
     for (let i = 4; i + 2 < r.length; i += 3) { ids.push(trnSid(r[i])); tm.push(trnHm(cc, (r[3] + (i === 4 ? r[i + 2] : r[i + 1])) * 1000)); td.push(trnHm(cc, (r[3] + r[i + 2]) * 1000)); }
     const o = ids[0], d = ids[ids.length - 1];
     if (nodata) { nod.push({ k: trnKey(o, tm[0], d), sh: trnShard(cc, o, d) }); continue; }
-    let n = String(r[2] || ''); const jn = numOf(cc, r, reg) || (cc === 'de' && bor && bor.num ? bor.num(cc, r, (c2, nm) => { const m = String(trnShow(c2, nm) || '').replace(/^[^|]*\|/, '').match(/(\d+)(?:\/\d+)?\D*$/); return m ? +m[1] : null; }) : null); if (jn && trnNum(n) !== jn) n += ' ' + jn;   // «RE17 10429»: si cerca per numero
+    let n = String(r[2] || ''); const jn = numOf(cc, r, reg) || (cc === 'de' && bor && bor.num ? bor.num(cc, r, nbNum) : null); if (jn && trnNum(n) !== jn) n += ' ' + jn;   // «RE17 10429»: si cerca per numero
     // all'ultima fermata vale il ritardo all'arrivo (anche i dati comunicati subito dopo l'arrivo, come in dl_day.js): prima l'ultima fermata mostrava
     // l'ultima previsione prima del passaggio (REG 12590 del 23.11: +15 a Roma Termini, arrivo +13)
     const dl = fin.c ? null : bdl || perStop(cc, r, reg, pos); if (dl && fin.d != null) dl[dl.length - 1] = fin.d;
@@ -817,5 +819,5 @@ async function main() {
     }
   }
 }
-module.exports = { rtBuild, sgBuild, sgFix, sgLinks, sgKm, pgOk, trnShow, pgVariant, pgIndex, pgDedupe, pgListed, trnSlug, trnSB, TRN_PB, stEntries, stIndex, stNames, stPlaces, fitHist, typeOf, zoneFinder, pip, dayFacts, summarizeFacts, weekRuns, catOf, perStop, numOf, trainsDay, trainsCh, merge, unmerge, dayNum };
+module.exports = { rtBuild, sgBuild, sgFix, sgLinks, sgKm, pgOk, trnShow, pgVariant, pgIndex, pgDedupe, pgListed, trnSlug, trnSB, TRN_PB, stEntries, stIndex, stNames, stPlaces, fitHist, typeOf, zoneFinder, pip, dayFacts, summarizeFacts, weekRuns, catOf, perStop, numOf, nbNum, trainsDay, trainsCh, merge, unmerge, dayNum };
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });

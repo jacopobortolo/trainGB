@@ -74,6 +74,15 @@ def from_gtfs_de(ids, days):
     return d, f.header.timestamp * 1000, len(f.entity)
 
 
+LONG = {'rj', 'rjx', 'ec', 'ece', 'ice', 'ic', 'nj', 'en', 'tgv', 'flx'}
+
+
+def sigla(s):
+    """Sigla del treno: le lettere iniziali del nome («RJ», «ECE 75» → ece, «ICE 77» → ice, «RE19» → re)."""
+    m = re.match(r'[A-Za-z]+', str(s or '').strip())
+    return m.group(0).lower() if m else ''
+
+
 def from_db(rows, stations=None, sess=None, now=None, nums=None, canc=None):   # stations, sess e now servono solo alle prove (tests/de_rt_test.py)
     """{trip_id: ritardo in minuti} dalle partenze e dagli arrivi delle stazioni (API OpenBoards di DB).
     nums (dizionario, facoltativo) = {trip_id: numero del treno} (journeyNumber: l'orario di gtfs.de ha solo la linea, «RE17»; serve allo storico per treno, railpulse.ch/train)."""
@@ -88,9 +97,9 @@ def from_db(rows, stations=None, sess=None, now=None, nums=None, canc=None):   #
     for i, s in enumerate(stations):
         for oid in s['near']:
             where.setdefault(oid, i)
-    idx = {}     # (indice stazione, minuto, 'd'|'a') -> [(codice, destinazione normalizzata, minuto di partenza dal capolinea)]
+    idx = {}     # (indice stazione, minuto, 'd'|'a') -> [(codice, destinazione normalizzata, minuto di partenza dal capolinea, sigla)]
     for row in rows:
-        base, to = row[3], norm(row[1])
+        base, to, lab = row[3], norm(row[1]), sigla(row[2])
         start = (base + row[6]) // 60 if len(row) > 6 else None
         for k in range(4, len(row), 3):
             i = where.get(row[k])
@@ -98,9 +107,9 @@ def from_db(rows, stations=None, sess=None, now=None, nums=None, canc=None):   #
                 continue
             last = k + 3 >= len(row)
             if not last:
-                idx.setdefault((i, (base + row[k + 2]) // 60, 'd'), []).append((row[0], to, start))
+                idx.setdefault((i, (base + row[k + 2]) // 60, 'd'), []).append((row[0], to, start, lab))
             if k > 4:
-                idx.setdefault((i, (base + row[k + 1]) // 60, 'a'), []).append((row[0], to, start))
+                idx.setdefault((i, (base + row[k + 1]) // 60, 'a'), []).append((row[0], to, start, lab))
     h = {'DB-Client-Id': cid, 'DB-Api-Key': key, 'Content-Type': 'application/json', 'Accept': 'application/json', 'User-Agent': UA['User-Agent']}
     now = now or time.time()
     iso = lambda t: dt.datetime.fromtimestamp(t, TZ).replace(microsecond=0).isoformat()
@@ -162,7 +171,7 @@ def from_db(rows, stations=None, sess=None, now=None, nums=None, canc=None):   #
                 info = e.get('journeyInfo') or {}
                 if info.get('journeyCancelled') and e.get('timeSchedule'):   # TUTTA la corsa soppressa (dal 26.11.2026); una fermata soppressa da sola (corsa accorciata) non basta
                     st = info.get('scheduledStartTime')
-                    res.append((i, kind, ts(e['timeSchedule']), 'C', int(ts(st)) // 60 if st else None, norm(names.get((info.get('destination') or {}).get('evaNumber'), '')), None))
+                    res.append((i, kind, ts(e['timeSchedule']), 'C', int(ts(st)) // 60 if st else None, norm(names.get((info.get('destination') or {}).get('evaNumber'), '')), None, ''))
                     continue
                 if e.get('cancelled') or e.get('timeType') not in ('PREVIEW', 'REAL') or not e.get('timeSchedule') or not e.get('time'):
                     continue   # senza previsione (solo orario) o fermata soppressa: nessun dato
@@ -173,42 +182,64 @@ def from_db(rows, stations=None, sess=None, now=None, nums=None, canc=None):   #
                 info = e.get('journeyInfo') or {}
                 st = info.get('scheduledStartTime')
                 jn = info.get('headerJourneyNumber') or ((info.get('transportAtStart') or {}).get('journeyNumber'))
-                res.append((i, kind, pt, dl, int(ts(st)) // 60 if st else None, norm(names.get((info.get('destination') or {}).get('evaNumber'), '')), jn if isinstance(jn, int) else None))
+                res.append((i, kind, pt, dl, int(ts(st)) // 60 if st else None, norm(names.get((info.get('destination') or {}).get('evaNumber'), '')), jn if isinstance(jn, int) else None, sigla((e.get('transport') or {}).get('category'))))
             except (ValueError, TypeError, AttributeError):
                 continue
         full = [lastt[tp] for tp, n in per.items() if n >= 50 and tp in lastt]
         return min(full) if full else None
 
-    def match(i, kind, pt, start, dest):
+    def match(i, kind, pt, start, dest, cat=''):
         cand = idx.get((i, int(pt) // 60, kind), [])
         if len(cand) > 1 and start is not None:   # stesso minuto alla stessa stazione: prima la partenza dal capolinea, poi il nome della destinazione
             cand = [c for c in cand if c[2] == start] or cand
         if len(cand) > 1 and dest:
             cand = [c for c in cand if c[1].startswith(dest[:6]) or dest.startswith(c[1][:6])] or cand
+        if len(cand) > 1 and cat:   # ancora più d'uno (altri treni nostri alla stessa stazione nello stesso minuto): resta quello con la stessa sigla, se è uno solo
+            same = [c for c in cand if c[3] == cat]
+            if len(same) == 1:
+                cand = same
         if len(cand) != 1:
             return None
         # Un candidato solo non basta (dal 20.12.2026): se la partenza dal capolinea E la destinazione sono di un altro treno, la voce della bacheca è di un
         # treno che nel nostro orario non c'è a quel minuto (S6 per Tutzing riceveva il +88 e il numero dell'ECE 195: 89 righe il 18.12).
         c = cand[0]
         if start is not None and c[2] is not None and c[2] != start and dest and not (c[1].startswith(dest[:6]) or dest.startswith(c[1][:6])):
-            return None
+            # Treno internazionale tagliato al confine nel nostro orario (dal 22.12.2026): RJ 382 Praga–Copenaghen da noi è «RJ» Děčín–Padborg, quindi né la
+            # partenza dal capolinea né la destinazione coincidono con quelle di DB. Se la sigla è la stessa ed è di lunga percorrenza l'abbinamento resta
+            # «in sospeso»: vale solo se lo stesso numero di treno coincide con la stessa corsa in almeno due stazioni (vedi sotto).
+            return (c[0],) if cat and cat == c[3] and cat in LONG else None
         return c[0]
 
     jobs = [(i, 'departures') for i in range(len(stations))] + [(i, 'arrivals') for i in range(min(N_ARR, len(stations)))]
+    pend = {}   # (codice, numero del treno) -> [(stazione, ora, ritardo)]: abbinamenti in sospeso dei treni tagliati al confine
     obs, seen, hit, gone = {}, 0, 0, set()   # codice -> [(ora prevista, ritardo)]; gone = corse che DB dà per soppresse per intero
     with ThreadPoolExecutor(max_workers=8) as ex:
         for res in ex.map(read, jobs):
-            for i, kind, pt, dl, start, dest, jn in res:
+            for i, kind, pt, dl, start, dest, jn, cat in res:
                 seen += 1
-                code = match(i, kind, pt, start, dest)
+                code = match(i, kind, pt, start, dest, cat)
+                if isinstance(code, tuple):
+                    if dl != 'C' and jn:
+                        pend.setdefault((code[0], jn), []).append((i, pt, dl))
+                    continue
                 if code and dl == 'C':
                     gone.add(code)
                     continue
                 if code:
                     obs.setdefault(code, []).append((pt, dl))
                     if jn and nums is not None:
-                        nums[code] = jn
+                        nums[code] = min(nums.get(code, jn), jn)   # DB a volte elenca lo stesso treno due volte con due numeri (RJ 387 e 2987): resta il più basso, sempre lo stesso
                     hit += 1
+    cut = 0
+    for code in {c for c, _ in pend}:
+        ok = [(jn, l) for (c, jn), l in pend.items() if c == code and len({x[0] for x in l}) >= 2]
+        if len(ok) != 1 or (nums is not None and nums.get(code) not in (None, ok[0][0])):
+            continue   # due numeri diversi per la stessa corsa, o un numero diverso da quello già abbinato: niente
+        obs.setdefault(code, []).extend((pt, dl) for _, pt, dl in ok[0][1])
+        if nums is not None:
+            nums[code] = ok[0][0]
+        cut += 1
+    print('DB OpenBoards:', cut, 'treni tagliati al confine abbinati dalla sigla in almeno due stazioni;')
     out = {}
     for code, lst in obs.items():
         up = [x for x in lst if x[0] + x[1] * 60 >= now - 120]   # la prossima fermata (ora prevista col ritardo), altrimenti l'ultima
