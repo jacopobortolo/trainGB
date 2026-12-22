@@ -321,6 +321,8 @@ function stNames(trains, extra = {}, cc) {   // con cc: quarto campo = treni a l
     let best = id, bn = -1; for (const [nm, c] of v.c) if (c > bn) { best = nm; bn = c; }
     const z = m.get(best) || m.set(best, cc ? [best, [], 0, 0] : [best, [], 0]).get(best); z[1].push(id); z[2] += v.n; if (cc) z[3] += v.ld || 0;
   }
+  // i codici di un nome in ordine di passaggi (a parità per codice): il primo è la stazione vera, e da lui nasce l'indirizzo della pagina (sgBuild)
+  for (const z of m.values()) z[1].sort((x, y) => votes.get(y).n - votes.get(x).n || (x < y ? -1 : x > y ? 1 : 0));
   return [...m.values()].sort((a, b) => b[2] - a[2]);
 }
 // ---- pagine dei treni con indirizzo proprio (dal 17.12.2026): /train/<paese>/<slug>, worker/train-page.js ----
@@ -351,7 +353,7 @@ function pgVariant(k, t, dn, cc) {
   const L = t.ids.length - 1, nm = (j) => (t.nm || [])[j] || t.ids[j];
   return { k, n: t.n, a: nm(0), b: nm(L), ta: t.tm[0], tb: t.tm[L], ns: t.ids.length, okN, ok5, sum: Math.round(sum), max, maxDay, cx, first, last, mask, rec: last >= dn - 7 ? 1 : 0,
     ws: wa >= 1 ? ws : '', wa: wa >= 1 ? Math.round(wa * 10) / 10 : 0, st: t.ids.map((id, j) => [nm(j), t.tm[j]]), si: t.ids.slice(),
-    ...(tr ? { tr: 1, sl: trnSlug(t.tm[0] + ' ' + nm(0) + ' ' + nm(L)), dd: t.tm[0].slice(0, 2) + ':' + t.tm[0].slice(2) + ' ' + nm(0) + ' → ' + nm(L), dur: (mOf(t.tm[L]) - mOf(t.tm[0]) + 1440) % 1440 } : {}) };   // si = id delle fermate: solo per sgFix, tolto prima di scrivere
+    ...(tr ? { tr: 1, sl: trnSlug(t.tm[0] + ' ' + slugName(cc, t.ids[0], nm(0)) + ' ' + slugName(cc, t.ids[L], nm(L))), dd: t.tm[0].slice(0, 2) + ':' + t.tm[0].slice(2) + ' ' + nm(0) + ' → ' + nm(L), dur: (mOf(t.tm[L]) - mOf(t.tm[0]) + 1440) % 1440 } : {}) };   // si = id delle fermate: solo per sgFix, tolto prima di scrivere
 }
 // nomi che sono una linea e non un treno: niente pagina (Germania: «ICE 42», «RB46», «S2» senza il numero del treno di DB OpenBoards; Norvegia: «FLY1»)
 function pgOk(cc, n) {
@@ -418,6 +420,7 @@ const sgKm = (a, b) => { const dy = (a[0] - b[0]) * 111.2, dx = (a[1] - b[1]) * 
 function sgBuild(cc, trains, names, pos, home, day) {
   const byId = new Map(); for (const t of trains) for (const [id, v] of t.e) (byId.get(id) || byId.set(id, []).get(id)).push([t, v]);
   const out = Array.from({ length: TRN_PB }, () => ({ v: 1, cc, day, t: {} })), list = [], foreign = [], skip = { pos: 0, dup: 0, far: 0 }, used = new Map(), places = [];
+  const alias = [];   // [indirizzo di prima, indirizzo di adesso]: una stazione che aveva due pagine (due codici, due nomi nel feed) ne ha una
   for (const [name, ids] of names) {
     const clusters = [];   // gli id dello stesso nome, a gruppi di 1,5 km
     for (const id of ids) { const p = pos.get(id); if (!p || !isFinite(p[0]) || !isFinite(p[1]) || (!p[0] && !p[1])) continue; const c = clusters.find((q) => sgKm(q.p, p) <= 1.5); if (c) c.ids.push(id); else clusters.push({ p, ids: [id] }); }
@@ -425,7 +428,13 @@ function sgBuild(cc, trains, names, pos, home, day) {
     if (clusters.length > 1) { skip.dup++; continue; }
     const c = clusters[0], h = home(c.p);
     if (h === 0) { foreign.push([c.ids, c.p, name]); skip.far++; continue; }
-    const slug = trnSlug(name); if (!slug || slug.length < 2) continue;
+    // L'indirizzo nasce dal nome del FEED, così non cambia quando cambia il nome mostrato. Con più codici (i doppioni che l'elenco ora chiama allo
+    // stesso modo: «Hamburg, Hamburg Hbf» e «Hamburg, HBF/Kirchenallee», «Leipzig Hbf» e «Leipzig Hbf (tief)») vale quello col nome più vicino al
+    // nome mostrato (meno parole in più), a parità il più servito; gli altri indirizzi rimandano a questo (alias).
+    const want = new Set(trnSlug(name).split('-')), cand = c.ids.map((id, i) => { const sl = trnSlug(slugName(cc, id, name)); return [new Set(sl.split('-').filter((w) => !want.has(w))).size, i, sl]; }).filter((q) => q[2] && q[2].length > 1 && !SG_GENERIC.test(q[2])).sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+    let slug = cand.length ? cand[0][2] : trnSlug(name);   // «Hauptbahnhof» del feed, ora «Stuttgart Hbf»: non aveva una pagina, la prende col nome nuovo
+    if (!slug || slug.length < 2) continue;
+    for (const q of cand.slice(1)) if (q[2] !== slug) alias.push([q[2], slug]);
     if (SG_GENERIC.test(slug)) { skip.gen = (skip.gen || 0) + 1; continue; }
     const seen = new Map();   // un treno (chiave) una volta sola, anche se la stazione ha più id
     for (const id of c.ids) for (const [t, v] of byId.get(id) || []) if (!seen.has(t.k)) seen.set(t.k, [t, v]);
@@ -454,7 +463,7 @@ function sgBuild(cc, trains, names, pos, home, day) {
   // in elenco anche le più grandi del paese, se le soglie ne lasciano poche (archivi con pochi treni misurati)
   [...used.entries()].filter((q) => q[1].m >= SG_TOP_M).sort((a, b) => b[1].tr - a[1].tr).slice(0, SG_TOP).forEach((q) => { q[1].L = 1; });
   for (const [slug, e] of used) if (e.L) list.push([slug, e.n, e.tr]);
-  return { out, list: list.sort((a, b) => b[2] - a[2] || (a[0] < b[0] ? -1 : 1)), foreign, places, skip, used };
+  return { out, list: list.sort((a, b) => b[2] - a[2] || (a[0] < b[0] ? -1 : 1)), foreign, places, skip, used, alias: alias.filter((q) => !used.has(q[0]) && used.has(q[1])) };
 }
 // ---- pagine delle tratte (dal 18.12.2026): /route/<paese>/<slugA>--<slugB>, «Milano Centrale – Roma Termini», dalle voci delle stazioni in elenco ----
 // Una pagina per coppia di stazioni in elenco (ordine alfabetico degli slug; l'altro verso rimanda), con i treni diretti nei due versi: partenza da A,
@@ -633,6 +642,28 @@ function summarizeFacts(raw, day, wk, pct) {
 // fermate che mancano dall'elenco delle stazioni del paese (Gran Bretagna: stazioni centrali della Elizabeth line, fuori da NaPTAN rail; Eurostar oltre Londra)
 const EXTRA_NAMES = { fi: {"NOK": "Oulu Nokela", "ILR": "Ilmala ratapiha", "VSK": "Vaskiluoto", "NM": "Nummela", "LO": "Lohja", "MSO": "Mustio", "OLLI": "Olli", "HMA": "Hamina", "HYT": "Hyvinkää tavara", "RM": "Rajamäki", "TPET": "Tampere tavara", "TMU": "Pieksämäki Temu"} /* punti di servizio senza traffico passeggeri dove ferma qualche treno (metadati di Digitraffic) */, uk: {"AMS": "Amsterdam Centraal", "ATE": "Attercliffe (Tram)", "BAF": "Bank Foot (Metro)", "BNO": "Benton (Metro)", "BXS": "Bruxelles-Midi", "CAE": "Carbrook (Tram)", "CAX": "Castle Square (Tram)", "CEP": "Callerton Parkway (Metro)", "CIC": "Park Lane (Metro)", "CIN": "Cricket Inn Road (Tram)", "FAW": "Fawdon (Metro)", "FEG": "Fellgate (Metro)", "FIZ": "Fitzalan Square (Tram)", "FLG": "Felling (Metro)", "GAS": "Gateshead Stadium (Metro)", "GAT": "Gateshead (Metro)", "HEZ": "Heworth (Metro)", "HMA": "Haymarket (Metro)", "HYP": "Hyde Park (Tram)", "IFR": "Ilford Road (Metro)", "JES": "Jesmond (Metro)", "KIP": "Kingston Park (Metro)", "MAB": "Tinsley Magna (Tram)", "MIF": "Millfield (Metro)", "MMS": "Monument (Metro)", "MNH": "Monument (Metro)", "NCZ": "Central Station (Metro)", "NUR": "Nunnery Square (Tram)", "PAI": "Pallion (Metro)", "PAQ": "Parkgate (Tram)", "PAW": "Pelaw (Metro)", "PBN": "Paris Nord", "REG": "Regent Centre (Metro)", "ROT": "Rotterdam Centraal", "SAI": "Sheffield Arena (Tram)", "SGH": "South Gosforth (Metro)", "SHQ": "Sheffield Cathedral (Tram)", "SHZ": "South Hylton (Metro)", "STI": "Stadium of Light (Metro)", "THN": "Thornton", "TIN": "Tinsley Meadowhall South (Tram)", "UNV": "University (Metro)", "VAE": "Valley Centertainment (Tram)", "WEJ": "West Jesmond (Metro)", "WOD": "Woodbourn Road (Tram)", "WRD": "Wansbeck Road (Metro)", "XCB": "Aberdare", "ZBK": "Barking Underground", "ZDE": "Dagenham East Underground", "ZTH": "Tower Hill Underground", "ZEL": "Elephant & Castle Underground", "ZET": "Earl's Court Underground", "ZHA": "Hammersmith Underground", "ZHS": "High Street Kensington Underground", "ZTU": "Turnham Green Underground", "ZUM": "Upminster Underground", "ZZY": "Paddington Underground"} };   // fermate che Darwin conosce ma NaPTAN (stazioni ferroviarie) no: metro di Newcastle, tram-treno di Sheffield, capolinea della metropolitana di Londra, Eurostar; nomi dal file dei riferimenti Darwin (19.12.2026)
 // nomi delle fermate (js/<paese>-stations.js «id|nome|lat|lon»)
+// Nome del FEED delle stazioni che gli elenchi chiamano col nome unico (js/st-raw.js, scritto da tools/st_reg.js; dal 22.12.2026 gli elenchi portano
+// un nome solo per stazione: «Hamburg Hbf» e non più «Hamburg, Hamburg Hbf»). Gli indirizzi delle pagine (/station/<paese>/<slug>, e /train per uk, ie, ee)
+// nascono dal nome: si calcolano ancora da quello del feed, così restano quelli di prima. Se il file non c'è vale il nome dell'elenco.
+const RAWN = {}; let RAW_FAIL = false;
+// Il file non c'è (404: prima della pubblicazione degli elenchi col nome unico) = nessun nome da ricordare, come prima. Ogni altro errore, dopo tre
+// tentativi, ferma la scrittura delle pagine di stazioni, tratte e treni per questo giro (restano quelle di ieri): con gli elenchi rinominati e senza
+// questo file migliaia di indirizzi tedeschi cambierebbero in una notte.
+async function loadRaw() {
+  const f = path.join(__dirname, '..', 'js', 'st-raw.js'); let js = null;
+  if (fs.existsSync(f)) js = fs.readFileSync(f, 'utf8');
+  else for (let i = 0; i < 3 && js == null; i++) {
+    try { js = await (await get(SITE + '/js/st-raw.js?x=' + Math.floor(Date.now() / 3600000) + (i ? '-' + i : ''))).text(); }
+    catch (e) { if (e.status === 404) { js = ''; console.log('  js/st-raw.js non c\'è: indirizzi dal nome dell\'elenco'); } else if (i < 2) await new Promise((r) => setTimeout(r, 4000 * (i + 1))); }
+  }
+  if (js == null) { RAW_FAIL = true; return; }
+  try {
+    const body = js ? JSON.parse((/=\s*("[\s\S]*")\s*;/.exec(js) || [])[1] || 'null') : '';
+    if (body == null) throw new Error('forma non riconosciuta');
+    for (const l of body.split('\n')) { const i = l.indexOf('|'), k = l.slice(0, i), c = k.indexOf(':'); if (i < 0 || c < 0) continue; (RAWN[k.slice(0, c)] = RAWN[k.slice(0, c)] || new Map()).set(k.slice(c + 1), l.slice(i + 1)); }
+  } catch (e) { RAW_FAIL = true; }
+}
+const slugName = (cc, id, name) => (RAWN[cc] && RAWN[cc].get(id)) || name;
 async function namesOf(cc) {
   const f = path.join(__dirname, '..', 'js', cc + '-stations.js');
   const js = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : await (await get(SITE + '/js/' + cc + '-stations.js?x=' + Math.floor(Date.now() / 3600000))).text();   // ?x: il dominio tiene i js in cache 4 ore (i nomi corretti il 19.12 arrivavano vecchi)
@@ -662,11 +693,13 @@ async function putShard(name, obj) {
   return body.length;
 }
 async function main() {
+  await loadRaw();
   const args = process.argv.slice(2), dirI = args.indexOf('--dir'), dir = dirI >= 0 ? args[dirI + 1] : '', onlyI = args.indexOf('--only');
   const day = args.find((a) => /^\d{8}$/.test(a)) || new Date(Date.now() - 86400000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Zurich' }).replace(/-/g, '');
   const up = args.includes('--upload'), final = args.includes('--final') || args.includes('--redo'), redo = args.includes('--redo'); if (up && !KEY) throw new Error('manca SOCIAL_CRON_KEY');
   // --index-only: nessun giorno nuovo; legge le fette pubbliche e rifà solo l'indice per stazione e l'elenco dei nomi (con --upload li carica, con --out <cartella> li scrive su disco)
   const DROPS = String(process.env.DROP_KEYS || '').split(',').map((x) => x.trim()).filter(Boolean).map((x) => [x.slice(0, x.indexOf('~')), x.slice(x.indexOf('~') + 1)]);
+  const RENAME = args.includes('--rename') || process.env.RENAME === '1';
   const idxOnly = args.includes('--index-only'), outI = args.indexOf('--out'), outDir = outI >= 0 ? args[outI + 1] : '';
   const only = onlyI >= 0 ? args[onlyI + 1].split(',') : Object.keys(TRN_N);
   let chPos = null;
@@ -689,6 +722,7 @@ async function main() {
       if (cc === 'ch') chPos = new Map((tt.stops || []).map((s) => [String(s[0]), [s[2], s[3]]]));
     } catch (e) { console.log(cc, 'saltato:', e.message); }
     // anche un paese saltato oggi resta nell'indice di ricerca: le sue fette si leggono comunque
+    const renN = RENAME && cc !== 'ch' ? await namesOf(cc).catch(() => null) : null;
     const by = new Map(); for (const x of list || []) (by.get(x.sh) || by.set(x.sh, []).get(x.sh)).push(x);
     const nodBy = new Map(); for (const x of nodL) (nodBy.get(x.sh) || nodBy.set(x.sh, []).get(x.sh)).push(x.k);
     if (list) {
@@ -703,13 +737,16 @@ async function main() {
     const readAll = up || idxOnly;   // senza --upload né --index-only: prova in locale, fette vuote
     await pool(4, Array.from({ length: TRN_N[cc] }, (_, i) => i), async (sh) => {   // 4 fette alla volta (prima una: 9 minuti per tutto il giro)
       try {
-        const name = cc + '/' + sh;
+        const name = cc + '/' + sh; let renamedSh = false;
         const [shard0, hist0] = readAll ? await Promise.all([readShard(name), readShard('h' + name)]) : [null, null];
         const shard = shard0 || { v: 1, cc, days: [], t: {} }, hist = hist0 || { v: 1, cc, t: {} };
         const changed = list ? merge(shard, by.get(sh) || [], day, final, redo, hist, nodBy.get(sh) || []) : false;
         // DROP_KEYS="dk~chiave,it~chiave" (ambiente): toglie per intero dallo storico i treni indicati, uno per uno (dati sbagliati che non si possono rifare)
         let dropped = false; for (const d of DROPS) if (d[0] === cc && shard.t[d[1]]) { delete shard.t[d[1]]; if (hist.t) delete hist.t[d[1]]; dropped = true; console.log('tolto dallo storico:', cc, d[1]); }
         for (const [k, t] of Object.entries(shard.t)) {
+          // --rename (o RENAME=1): i nomi delle fermate di TUTTI i treni si rifanno dagli elenchi di oggi, non solo di quelli con una corsa nuova
+          // (dopo un cambio dei nomi negli elenchi: senza, lo storico li prende un po' alla volta)
+          if (renN && t.ids) { let ch = false; const nm = t.ids.map((id, x) => { const n = renN.get(id) || (t.nm || [])[x] || id; if (n !== (t.nm || [])[x]) ch = true; return n; }); if (ch) { t.nm = nm; renamedSh = true; } }
           if (changed) t.nm = t.ids.map((id, j) => names.get(id) || t.nm[j] || id);
           { // treni della settimana (almeno 5 corse negli ultimi 7 giorni) e ritardo medio di ogni treno negli ultimi 28 giorni (almeno 3 corse) per «batte il …%»
             const w = weekRuns(t, dn), ok = w.filter((v) => v !== -999), dur = (mOf(t.tm[t.tm.length - 1]) - mOf(t.tm[0]) + 1440) % 1440;
@@ -726,7 +763,7 @@ async function main() {
           const num = trnNum(t.n); if (num == null) continue; ntr++;
           (index[trnBucket(num)] || (index[trnBucket(num)] = [])).push([cc, k, t.n, t.nm[0], t.nm[t.nm.length - 1], t.tm[0], num, t.d0 + t.f.length - 1]);   // ottavo campo: ultimo giorno con una corsa (la ricerca tiene la variante più recente)
         }
-        if (up && (changed || dropped)) {
+        if (up && (changed || dropped || (renamedSh && !idxOnly))) {
           bytes += await putShard(name, shard); wrote++;
           const cut = fitHist(hist); if (cut) console.log(name, 'memoria lunga ridotta: giorni dal', new Date(cut * 86400000).toISOString().slice(0, 10));
           bytes += await putShard('h' + name, hist); wrote++;
@@ -766,6 +803,10 @@ async function main() {
     if (up) bytes += await putShard('n/0', nm); else if (outDir) fs.writeFileSync(path.join(outDir, 'n-0.json'), JSON.stringify(nm));
     console.log('indice per stazione: paesi', Object.keys(stNamesAll).length, ', secchi scritti', stWrote);
   }
+  if (RAW_FAIL) {   // senza i nomi del feed gli indirizzi cambierebbero: per questo giro le pagine restano quelle di ieri
+    console.log('ATTENZIONE js/st-raw.js non letto: pagine di stazioni, tratte e treni NON riscritte in questo giro');
+    for (const o of [sgAll, rtAll, pgAll]) for (const k of Object.keys(o)) delete o[k];
+  }
   // pagine delle stazioni: secchi e elenco; poi i nomi delle stazioni estere nelle pagine dei treni
   if (Object.keys(sgAll).length) {
     const { fix, n } = sgFix(sgAll); let qw = 0, tot = 0; const sl = { v: 1, day, c: {} };
@@ -773,6 +814,8 @@ async function main() {
     if (up) { const old = await readShard('m/1').catch(() => null); if (old && old.c) sl.c = old.c; }
     for (const cc of Object.keys(sgAll)) {
       sl.c[cc] = sgAll[cc].list; tot += sgAll[cc].list.length;
+      // gli indirizzi di prima delle stazioni che avevano due pagine: una voce { to } che la pagina trasforma in un rimando (worker/station-page.js)
+      for (const [al, to] of sgAll[cc].alias || []) sgAll[cc].out[trnSB(al, TRN_PB)].t[al] = { to };
       await pool(6, sgAll[cc].out.map((b, i) => [b, i]), async ([b, i]) => {
         if (up) { bytes += await putShard('q' + cc + '/' + i, b); qw++; }
         else if (outDir) fs.writeFileSync(path.join(outDir, 'q' + cc + '-' + i + '.json'), JSON.stringify(b));
@@ -836,5 +879,5 @@ async function main() {
     }
   }
 }
-module.exports = { UNK, rtBuild, sgBuild, sgFix, sgLinks, sgKm, pgOk, trnShow, pgVariant, pgIndex, pgDedupe, pgListed, trnSlug, trnSB, TRN_PB, stEntries, stIndex, stNames, stPlaces, fitHist, typeOf, zoneFinder, pip, dayFacts, summarizeFacts, weekRuns, catOf, perStop, numOf, nbNum, trainsDay, trainsCh, merge, unmerge, dayNum };
+module.exports = { RAWN, UNK, rtBuild, sgBuild, sgFix, sgLinks, sgKm, pgOk, trnShow, pgVariant, pgIndex, pgDedupe, pgListed, trnSlug, trnSB, TRN_PB, stEntries, stIndex, stNames, stPlaces, fitHist, typeOf, zoneFinder, pip, dayFacts, summarizeFacts, weekRuns, catOf, perStop, numOf, nbNum, trainsDay, trainsCh, merge, unmerge, dayNum };
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
