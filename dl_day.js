@@ -457,7 +457,7 @@ const inOut = (OUT, cc, p) => { const o = OUT && OUT[cc]; if (!o || !p) return f
 // archivio 5 avevano 10+ minuti (ICE 141 per Berlino +157, ES 453 per Praga +103); tra quelli seguiti davvero 8 su 60. Regola: il treno finisce fuori dal
 // paese, l'ultimo valore prima dell'arrivo è 0 e non è cambiato per FLAT_H ore contate dall'ultima fermata nel paese → dopo 90 minuti da lì è senza dato
 // (si scrive nel registro un'uscita dal feed: vale la regola GONE_MS, e il treno può prendere il ritardo dal paese vicino).
-const FLATZ = { nl: 1 }, FLAT_H = process.env.FLAT_H != null ? +process.env.FLAT_H : 3;
+const FLATZ = { nl: 1 }, FLAT_H = process.env.FLAT_H != null ? +process.env.FLAT_H : 1.5;   // 1,5 ore dal 22.12 sera (prima 3): tra 1 e 2 ore dal confine lo zero fisso era sbagliato in 3 casi su 7 con una copia, tra 2 e 3 ore in 4 su 25, entro un'ora mai (0 su 33)
 function flatZero(cc, rows, reg, pos, OUT) {
   if (!FLATZ[cc] || !FLAT_H || !reg || !reg.get || !pos || !OUT || !OUT[cc]) return 0; let n = 0;
   for (const r of rows) {
