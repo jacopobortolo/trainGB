@@ -695,6 +695,32 @@ async function dayData(ccs, day, dir, noreg) {
     }
     fixed.set(r, res); return res;
   };
+  // Numero del treno dalla copia nel paese vicino (dal 22.12.2026): in Germania l'orario ha solo la linea («RJ», «ECE 75») e il numero arriva da DB; quando DB non
+  // abbina la corsa (RJ 382 Praga–Copenaghen, nell'orario tedesco a pezzi) vale il numero dell'altro archivio, se tutte le copie che ne hanno uno dicono lo stesso.
+  // Non dalla Svizzera né dalla Germania: lì il numero nel nome è la linea.
+  // Treni accoppiati (RE19 per Arnhem e per Bocholt, insieme fino a Wesel, sono due righe tedesche abbinate allo stesso treno olandese): tra le righe dello stesso
+  // paese abbinate alla stessa copia che viaggiano nelle stesse ore, il numero va solo a quella con più fermate in comune; a parità a nessuna. I pezzi di un treno
+  // spezzato (RJ 382) vengono uno dopo l'altro e lo prendono tutti. numFn(paese, nome) → numero: chi chiama può passare quello dei nomi ripuliti (trnShow).
+  const shared = (r, pa, r2, pb) => {
+    const m = new Set(); for (let i = 4; i + 2 < r2.length; i += 3) { const p = pb.get(xbSid(r2[i])); if (!p) continue; const c = xbCell(p); m.add(c + '|' + Math.floor((r2[3] + r2[i + 1]) / 60)); m.add(c + '|' + Math.floor((r2[3] + r2[i + 2]) / 60)); }
+    let n = 0;
+    for (let i = 4; i + 2 < r.length; i += 3) { const p = pa.get(xbSid(r[i])); if (!p) continue; const gx = Math.round(p[0] / 0.05), gy = Math.round(p[1] / 0.05); let hit = false; for (const t of [r[3] + r[i + 1], r[3] + r[i + 2]]) for (let d = -1; d <= 1 && !hit; d++) for (let ax = -1; ax <= 1 && !hit; ax++) for (let ay = -1; ay <= 1; ay++) if (m.has((gx + ax) + '|' + (gy + ay) + '|' + (Math.floor(t / 60) + d))) { hit = true; break; } if (hit) n++; }
+    return n;
+  };
+  const span = (r) => [r[3] + r[6], r[3] + r[r.length - 2]];
+  bor.num = (cc, r, numFn) => {
+    const pa = S[cc] && S[cc].pos, f = numFn || ((c, name) => { const m = String(name || '').replace(/^[^|]*\|/, '').match(/(\d+)(?:\/\d+)?\D*$/); return m ? +m[1] : null; });
+    let n = null; const [a0, a1] = span(r);
+    for (const o of pairs.get(r) || []) {
+      if (o.cc === 'ch' || o.cc === 'de' || o.cc === cc) continue;
+      const v = f(o.cc, o.r[2]); if (!v) continue;
+      const pb = S[o.cc] && S[o.cc].pos;
+      const sib = (pairs.get(o.r) || []).filter((q) => q.cc === cc && q.r !== r && Math.min(a1, span(q.r)[1]) - Math.max(a0, span(q.r)[0]) > 300);
+      if (sib.length) { if (!pa || !pb) return null; const mine = shared(r, pa, o.r, pb); if (sib.some((q) => shared(q.r, pa, o.r, pb) >= mine)) continue; }
+      if (n != null && n !== v) return null; n = v;
+    }
+    return n;
+  };
   return { S, bor, pairs };
 }
 // Lo stesso treno negli orari di due paesi (Leo Express 414: Polonia e Cechia) sta una volta sola tra i ritardi più grandi: resta la voce col ritardo maggiore.
