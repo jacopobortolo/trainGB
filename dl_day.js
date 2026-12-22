@@ -249,7 +249,35 @@ async function regOf(cc, text, day, dir) {
   return reg;
 }
 // una corsa: { d: ritardo all'arrivo | null, c: soppressa } (x: 1 = orario reale dalla fonte, 2 = previsione dell'istantanea britannica)
+// ---- Ritardo «portato» oltre il confine (dal 22.12.2026, deciso dal titolare dopo il caso ES 453 Bruxelles–Praga: in archivio +180 «all'arrivo», che era il
+// ritardo all'ultima stazione tedesca; a Praga, due ore dopo, il treno aveva +100). Il feed di un paese sa del treno finché è in casa: dopo l'ultima fermata
+// nel paese il valore è solo l'ultimo letto. Misura sul 18.12 (treni che finiscono all'estero oltre un'ora e mezza dopo l'ultima fermata in casa, contro la
+// copia nel paese d'arrivo): sbagliato di 5+ minuti in circa un caso su tre (nl 28 su 71, pl 9 su 17, fr 6 su 19, de 2 su 6); entro un'ora e mezza l'errore è basso.
+// Che il valore cambi ancora dopo il confine non lo rende più giusto (nl: 16 su 35 contro 12 su 36), quindi nessuna eccezione.
+// Regola: a una fermata ESTERA che per orario viene più di OWN_CARRY minuti dopo la partenza dall'ultima fermata in casa che la precede, il ritardo proprio
+// non vale (null): lì vale la copia nel paese vicino, se c'è, altrimenti niente. Le fermate estere PRIMA della prima fermata in casa non si toccano (non
+// misurato). Non per i paesi con gli orari reali dalla fonte (SRC), con il ritardo dalla posizione (GPS) e per la Svizzera. OWN_CARRY=0 (ambiente) = spenta.
+const OWN_CARRY = process.env.OWN_CARRY != null ? +process.env.OWN_CARRY : 90, CUT = new WeakMap();
+function cutRows(cc, rows, pos, OUT) {
+  if (!OWN_CARRY || SRC[cc] || GPS[cc] || cc === 'ch' || !rows || !pos || !OUT || !OUT[cc]) return 0; let n = 0;
+  for (const r of rows) {
+    if (!Array.isArray(r) || r.length < 10) continue;
+    const m = Math.floor((r.length - 4) / 3); let home = null, c = null;
+    for (let j = 0; j < m; j++) {
+      const p = pos.get(xbSid(r[4 + 3 * j])); if (!p) continue;   // posizione ignota: non si taglia (mai togliere un dato a un treno interno per un elenco incompleto)
+      if (inOut(OUT, cc, p)) { home = r[4 + 3 * j + 2]; continue; }
+      if (home != null && r[4 + 3 * j + 1] - home > OWN_CARRY * 60) (c || (c = new Uint8Array(m)))[j] = 1;
+    }
+    if (c) { CUT.set(r, c); n++; }
+  }
+  return n;
+}
+const cutAt = (r, j) => { const c = CUT.get(r); return !!(c && c[j]); };
 function finalOf(cc, r, reg, pos) {
+  const f = finalOwn(cc, r, reg, pos), c = CUT.get(r);
+  return c && c[c.length - 1] && !f.c && (f.d != null || f.seen) ? { d: null, c: false, seen: f.seen, cut: 1 } : f;   // cut: il treno ha circolato, l'arrivo non lo sappiamo
+}
+function finalOwn(cc, r, reg, pos) {
   if (cc === 'uk' && reg.ukat) {
     const u = ukStops(r, reg), last = u && u[u.length - 1];
     if (last && last[1]) return { d: last[0], c: false, seen: true, x: 1 };
@@ -374,6 +402,10 @@ function finalReg(cc, r, reg, pos) {
 }
 // ritardo (minuti) a ogni fermata di una corsa del formato comune; null dove non c'è ancora nessun dato
 function perStop(cc, r, reg, pos) {
+  const dl = perStopOwn(cc, r, reg, pos), c = dl && CUT.get(r);
+  return c ? dl.map((v, j) => (c[j] ? null : v)) : dl;   // oltre il confine da più di OWN_CARRY: il valore portato non vale (cutRows)
+}
+function perStopOwn(cc, r, reg, pos) {
   const dl = perStopReg(cc, r, reg, pos);
   if (cc === 'uk' && reg.ukat) {   // Gran Bretagna: orario reale dell'istantanea Darwin, altrimenti il registro, altrimenti la previsione dell'istantanea (tools/uk_at.py)
     const u = ukStops(r, reg); if (!u) return dl;
@@ -683,7 +715,7 @@ async function dayData(ccs, day, dir, noreg) {
     try {
       s.tt = dir ? JSON.parse(fs.readFileSync(path.join(dir, 'tt-' + cc + '.json'), 'utf8')) : await (await get(SITE + '/api/live/tt/' + (cc === 'ch' ? day + '?c=2' : cc + '-' + day + '?v=1'))).json();
       s.text = noreg ? '' : dir ? fs.readFileSync(path.join(dir, 'reg-' + cc + '.txt'), 'utf8') : await (await get(SITE + '/api/social/dl/' + cc + '/day/' + day + '?to=' + toHour(day), true)).text();
-      if (cc !== 'ch') { s.rows = realRows(cc, s.tt.t); s.reg = await regOf(cc, s.text, day, dir); noInfo(cc, s.rows, s.reg); try { s.pos = await stationsOf(cc); } catch (e) { s.pos = null; } s.flat = flatZero(cc, s.rows, s.reg, s.pos, await outl()); if (s.flat) console.log(cc, 'zero fisso dopo il confine: tolto a', s.flat, 'treni'); }
+      if (cc !== 'ch') { s.rows = realRows(cc, s.tt.t); s.reg = await regOf(cc, s.text, day, dir); noInfo(cc, s.rows, s.reg); try { s.pos = await stationsOf(cc); } catch (e) { s.pos = null; } s.flat = flatZero(cc, s.rows, s.reg, s.pos, await outl()); if (s.flat) console.log(cc, 'zero fisso dopo il confine: tolto a', s.flat, 'treni'); s.cut = cutRows(cc, s.rows, s.pos, await outl()); }
       else {
         // orario del giorno dopo: serve a ritrovare i treni quando il feed cambia versione dell'orario a metà giornata (chAlias)
         if (!dir) try { const nd = new Date(Date.UTC(+day.slice(0, 4), +day.slice(4, 6) - 1, +day.slice(6, 8)) + 86400000).toISOString().slice(0, 10).replace(/-/g, ''); const r2 = await get(SITE + '/api/live/tt/' + nd + '?c=2'); s.tt.next = await r2.json(); } catch (e) { /* senza: resta l'abbinamento per id */ }
@@ -828,20 +860,21 @@ function joinUk(rows, reg) {
   return reg;
 }
 function summarize(cc, rows, reg, pos, bor) {
-  const s = [rows.length, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], top = []; let nx = 0, nb = 0, nc = 0, nf = 0;
+  const s = [rows.length, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], top = []; let nx = 0, nb = 0, nc = 0, nf = 0, ncut = 0, ncb = 0;
   if (cc === 'uk') joinUk(rows, reg);
   for (const r of rows) {
     if (!Array.isArray(r) || r.length < 10) continue;
     let f = finalOf(cc, r, reg, pos); if (f.x === 1) nx++;
     if (f.d != null && bor && bor.fix) { const x = bor.fix(cc, r); if (x) { if (x.hold || (x.end && x.d == null)) { nc++; continue; } if (x.end) { nf++; f = { d: x.d, c: false, seen: true, x: 4 }; } } }   // due archivi per lo stesso treno: fermata per fermata vale il più informato (dayData, bor.fix); senza dato solo i casi tenuti fuori
-    if (f.d == null && !f.c && bor) { const b = bor(cc, r); if (b) { f = { d: b.d, c: false, seen: true, x: 3 }; nb++; } }   // treno di confine senza dato: dal paese vicino
+    const wasCut = !!f.cut; if (wasCut) ncut++;   // arrivo oltre il confine: il valore proprio non vale (cutRows)
+    if (f.d == null && !f.c && bor) { const b = bor(cc, r); if (b) { f = { d: b.d, c: false, seen: true, x: 3 }; nb++; if (wasCut) ncb++; } }   // treno di confine senza dato: dal paese vicino
     if (f.c) { s[2]++; continue; }
     if (f.d == null) continue;
     const n0 = top.length;
     add(s, top, f.d, [cc, String(r[2] || '').replace(/^[^|]*\|/, ''), String(r[1] || '')], keyOf(cc, r));
     if (top.length > n0) ROWOF.set(top[n0], r);
   }
-  return { s, top, nx, nb, nc, nf };
+  return { s, top, nx, nb, nc, nf, ncut, ncb };
 }
 // Svizzera: orario del giorno (/api/live/tt/<giorno>?c=2: trips [linea, categoria, destinazione, trip_id, fermate]) e registro degli arrivi
 //  (righe JSON ["trip_id|AAAAMMGG", ora del feed, soppressa, [[stop_sequence, ritardo di arrivo in s], …]]): ritardo = quello dell'ultima fermata nell'ultimo stato
@@ -929,7 +962,7 @@ async function main() {
       if (!usable(x.s)) { console.log(cc, 'escluso: solo', x.s[1] + x.s[2], 'treni con un dato su', x.s[0]); continue; }
       res[cc] = x.s; top.push(...x.top);
       const pc = (n) => (x.s[1] ? Math.round((100 * n) / x.s[1]) : 0) + '%';
-      console.log(cc, 'corse', x.s[0], 'con ritardo', x.s[1], 'soppresse', x.s[2], 'in orario', pc(x.s[3]), '2-5', pc(x.s[4]), '>5', pc(x.s[5]), 'minuti', x.s[10], SRC[cc] ? '| orario reale dalla fonte ' + (x.nx || 0) + ', altri ' + (x.s[1] + x.s[2] - (x.nx || 0)) : '', x.nb ? '| dal paese vicino ' + x.nb : '');
+      console.log(cc, 'corse', x.s[0], 'con ritardo', x.s[1], 'soppresse', x.s[2], 'in orario', pc(x.s[3]), '2-5', pc(x.s[4]), '>5', pc(x.s[5]), 'minuti', x.s[10], SRC[cc] ? '| orario reale dalla fonte ' + (x.nx || 0) + ', altri ' + (x.s[1] + x.s[2] - (x.nx || 0)) : '', x.ncut ? '| arrivo oltre il confine ' + x.ncut + ' (dalla copia ' + (x.ncb || 0) + ')' : '', x.nb ? '| dal paese vicino ' + x.nb : '');
     } catch (e) { console.log(cc, 'saltato:', e.message); }
   }
   top.sort((a, b) => b[3] - a[3]);
@@ -953,5 +986,5 @@ async function main() {
   console.log('caricato:', r.status, await r.text());
   if (!r.ok) throw new Error('caricamento fallito');
 }
-module.exports = { noInfo, flatZero, chResolve, chAlias, chAdded, parseReg, keysOf, delayOf, finalOf, joinUk, summarize, summarizeCh, gpsDelay, stationsOf, usable, toHour, exactFi, exactSe, exactOf, exactDay, regOf, noStops, exactUk, ukStops, realRows, perStop, perStopReg, far, matchPairs, winEv, plx, setPlx, plxLoad, dedupeTop, ROWOF, dayData, chRows, chLast, chStops, SRC, xbHold, xbWin, pairNum };
+module.exports = { cutRows, cutAt, OWN_CARRY, noInfo, flatZero, chResolve, chAlias, chAdded, parseReg, keysOf, delayOf, finalOf, joinUk, summarize, summarizeCh, gpsDelay, stationsOf, usable, toHour, exactFi, exactSe, exactOf, exactDay, regOf, noStops, exactUk, ukStops, realRows, perStop, perStopReg, far, matchPairs, winEv, plx, setPlx, plxLoad, dedupeTop, ROWOF, dayData, chRows, chLast, chStops, SRC, xbHold, xbWin, pairNum };
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });

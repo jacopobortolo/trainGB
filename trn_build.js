@@ -82,6 +82,9 @@ function numOf(cc, r, reg) {
   return best;
 }
 // tutti i treni di un giorno, formato comune: [{ k, sh, n, ids, tm, f, c, dl }]
+// UNK nel ritardo all'arrivo f[] (dal 22.12.2026): il treno ha circolato e ha ritardi alle fermate, ma l'arrivo non lo sappiamo (finisce all'estero, oltre il
+// punto fino a cui il feed del paese ne sa qualcosa: D.cutRows). Conta come corsa (giorni, «in circolazione»); MAI in medie, puntualità, massimi, elenchi.
+const UNK = -998, isNum = (v) => v != null && v !== -999 && v !== UNK;
 function trainsDay(cc, rows, reg, pos, bor) {
   const out = [], nod = []; trainsDay.nod = nod;   // nod: treni dell'orario del giorno rimasti senza dato
   if (cc === 'uk') D.joinUk(rows, reg);   // bacheche + istantanea oraria, in ordine di tempo (tools/dl_day.js)
@@ -90,7 +93,11 @@ function trainsDay(cc, rows, reg, pos, bor) {
     let fin = D.finalOf(cc, r, reg, pos), bdl = null;
     // due archivi per lo stesso treno (dal 20.12.2026, tools/dl_day.js bor.fix): fermata per fermata vale il più informato; senza dato solo i treni tenuti fuori
     if (fin.d != null && bor && bor.fix) { const x = bor.fix(cc, r); if (x) { if (x.hold || (x.end && x.d == null)) continue; bdl = x.dl.slice(); if (x.end) fin = { d: x.d, c: false }; } }
-    if (fin.d == null && !fin.c && bor) { const b = bor(cc, r); if (b) { fin = { d: b.d, c: false }; bdl = b.dl; } }   // treno di confine senza dato: ritardo a ogni fermata dalla copia nel paese vicino (tools/dl_day.js)
+    // arrivo oltre il confine (D.cutRows, dal 22.12.2026): i ritardi propri alle fermate di casa restano; oltre vale la copia nel paese vicino, altrimenti
+    // il treno resta nello storico con l'arrivo sconosciuto (UNK) invece di uscirne
+    const cut = !!fin.cut, ownDl = cut ? D.perStop(cc, r, reg, pos) : null;
+    if (fin.d == null && !fin.c && bor) { const b = bor(cc, r); if (b) { fin = { d: b.d, c: false }; bdl = ownDl ? ownDl.map((v, j) => (v != null ? v : b.dl[j])) : b.dl; } }   // treno di confine senza dato: ritardo a ogni fermata dalla copia nel paese vicino (tools/dl_day.js)
+    if (fin.d == null && !fin.c && cut && ownDl && ownDl.some((v) => v != null)) { fin = { d: UNK, c: false }; bdl = ownDl; }
     const nodata = fin.d == null && !fin.c;   // nessun dato: non entra (ma la chiave serve alla pulizia: trainsDay.nod)
     const ids = [], tm = [], td = [];
     for (let i = 4; i + 2 < r.length; i += 3) { ids.push(trnSid(r[i])); tm.push(trnHm(cc, (r[3] + (i === 4 ? r[i + 2] : r[i + 1])) * 1000)); td.push(trnHm(cc, (r[3] + r[i + 2]) * 1000)); }
@@ -99,7 +106,7 @@ function trainsDay(cc, rows, reg, pos, bor) {
     let n = String(r[2] || ''); const jn = numOf(cc, r, reg) || (cc === 'de' && bor && bor.num ? bor.num(cc, r, nbNum) : null); if (jn && trnNum(n) !== jn) n += ' ' + jn;   // «RE17 10429»: si cerca per numero
     // all'ultima fermata vale il ritardo all'arrivo (anche i dati comunicati subito dopo l'arrivo, come in dl_day.js): prima l'ultima fermata mostrava
     // l'ultima previsione prima del passaggio (REG 12590 del 23.11: +15 a Roma Termini, arrivo +13)
-    const dl = fin.c ? null : bdl || perStop(cc, r, reg, pos); if (dl && fin.d != null) dl[dl.length - 1] = fin.d;
+    const dl = fin.c ? null : bdl || perStop(cc, r, reg, pos); if (dl && fin.d != null && fin.d !== UNK) dl[dl.length - 1] = fin.d;
     const x = { k: trnKey(o, tm[0], d), sh: trnShard(cc, o, d), n, ids, tm, td, f: fin.c ? -999 : fin.d, c: fin.c, dl };
     if (r.full) {   // Svezia, linea di Narvik: chiave e ritardo fino a Riksgränsen, ma fermate e orari di tutta la corsa (le norvegesi senza ritardo)
       const f = r.full; x.ids = []; x.tm = []; x.td = [];
@@ -208,7 +215,7 @@ function merge(shard, list, day, final = true, redo = false, hist = null, nod = 
     // con il treno escono le sue varianti d'orario più vecchie (stesso nome, stessa partenza e stesso arrivo, altra ora: la chiave di prima del cambio d'orario)
     const drop = (k) => { const t0 = shard.t[k]; if (!t0) return; const sig = (t) => t.n + '|' + t.ids[0] + '|' + t.ids[t.ids.length - 1], g = sig(t0);
       for (const [k2, t2] of Object.entries(shard.t)) if (k2 === k || (sig(t2) === g && !seen.has(k2))) { delete shard.t[k2]; if (H) delete H[k2]; merge.purged = (merge.purged || 0) + 1; } };
-    const cand = [...new Set(nod)].filter((k) => !seen.has(k) && shard.t[k] && shard.t[k].f.some((v) => v != null && v !== -999));
+    const cand = [...new Set(nod)].filter((k) => !seen.has(k) && shard.t[k] && shard.t[k].f.some(isNum));
     if (cand.length > Math.max(3, Object.keys(shard.t).length * 0.25)) console.log('pulizia saltata: senza dato', cand.length, 'treni su', Object.keys(shard.t).length);
     else {
       for (const k of seen) if (shard.t[k]) delete shard.t[k].bl;
@@ -333,6 +340,7 @@ function pgVariant(k, t, dn, cc) {
   (t.f || []).forEach((v, i) => {
     if (v == null) return; const d = t.d0 + i; if (!first) first = d; last = d; mask |= 1 << new Date(d * 86400000).getUTCDay();
     if (v === -999) { cx++; return; }
+    if (v === UNK) return;
     okN++; if (v <= 5) ok5++; sum += Math.max(0, v); if (max == null || v > max) { max = v; maxDay = d; }
   });
   if (!last) return null;
@@ -573,6 +581,10 @@ function dayFacts(list, names, zoneOf, cc) {
   for (const x of list) {
     const c = catOf(x.n), o = c ? (op[c] || (op[c] = [0, 0, 0, 0])) : null, ty = cc ? typeOf(cc, x.n) : null, q0 = ty ? ct[ty] : null;   // per tipo: [corse, minuti, oltre 5 min, soppresse]
     if (x.f === -999) { if (o) o[3]++; if (q0) q0[3]++; continue; }
+    if (x.f === UNK) {   // arrivo sconosciuto: fuori da ore, gestori e tipi; i passaggi alle fermate di casa contano per zona
+      if (x.dl && zoneOf) x.dl.forEach((v, j) => { if (v == null) return; const z = zoneOf(x.ids[j]); if (z == null) return; const q = rg[z] || (rg[z] = [0, 0, 0]); q[0]++; if (v <= 5) q[1]++; q[2] += Math.max(0, v); });
+      continue;
+    }
     if (q0) { const d0 = Math.max(0, x.f); q0[0]++; q0[1] += d0; if (d0 > 5) q0[2]++; }
     const d = Math.max(0, x.f), hr = Math.floor(mOf(x.tm[x.tm.length - 1]) / 60) % 24;
     h[hr][0]++; h[hr][1] += d; if (d > 5) h[hr][2]++;
@@ -588,7 +600,7 @@ function dayFacts(list, names, zoneOf, cc) {
   return cc ? { h, op, st: stl, rg, ct } : { h, op, st: stl, rg };
 }
 // treni della settimana: corse degli ultimi 7 giorni nella storia di un treno
-function weekRuns(t, dn) { const out = []; for (let i = Math.max(0, dn - 6 - t.d0); i < t.f.length && t.d0 + i <= dn; i++) { const v = t.f[i]; if (v != null) out.push(v); } return out; }
+function weekRuns(t, dn) { const out = []; for (let i = Math.max(0, dn - 6 - t.d0); i < t.f.length && t.d0 + i <= dn; i++) { const v = t.f[i]; if (v != null && v !== UNK) out.push(v); } return out; }
 // riassunto per la pagina (funzione pura: provata in tests/run.js)
 function summarizeFacts(raw, day, wk, pct) {
   const dn = dayNum(day), days = Object.keys(raw.days).filter((d) => dayNum(d) > dn - 28 && dayNum(d) <= dn).sort(), last7 = days.filter((d) => dayNum(d) > dn - 7);
@@ -704,7 +716,7 @@ async function main() {
               if (ok.every((v) => v <= 2) && dur >= 120) best.push(item);
               worst.push(item);
             }
-            const m28 = []; for (let i = Math.max(0, dn - 27 - t.d0); i < t.f.length; i++) { const v = t.f[i]; if (v != null && v !== -999) m28.push(Math.max(0, v)); }
+            const m28 = []; for (let i = Math.max(0, dn - 27 - t.d0); i < t.f.length; i++) { const v = t.f[i]; if (isNum(v)) m28.push(Math.max(0, v)); }
             if (m28.length >= 3) means.push(m28.reduce((a, v) => a + v, 0) / m28.length);
           }
           { const e = stEntries(k, t, stDn, (hist.t && hist.t[k]) || t.r); if (e.length) { for (const q of e) stE.push(q); stTr.push(t); sgT.push({ n: t.n, k, dest: (t.nm || [])[t.ids.length - 1] || t.ids[t.ids.length - 1], e }); } }   // indice per stazione
@@ -822,5 +834,5 @@ async function main() {
     }
   }
 }
-module.exports = { rtBuild, sgBuild, sgFix, sgLinks, sgKm, pgOk, trnShow, pgVariant, pgIndex, pgDedupe, pgListed, trnSlug, trnSB, TRN_PB, stEntries, stIndex, stNames, stPlaces, fitHist, typeOf, zoneFinder, pip, dayFacts, summarizeFacts, weekRuns, catOf, perStop, numOf, nbNum, trainsDay, trainsCh, merge, unmerge, dayNum };
+module.exports = { UNK, rtBuild, sgBuild, sgFix, sgLinks, sgKm, pgOk, trnShow, pgVariant, pgIndex, pgDedupe, pgListed, trnSlug, trnSB, TRN_PB, stEntries, stIndex, stNames, stPlaces, fitHist, typeOf, zoneFinder, pip, dayFacts, summarizeFacts, weekRuns, catOf, perStop, numOf, nbNum, trainsDay, trainsCh, merge, unmerge, dayNum };
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
