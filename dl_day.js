@@ -447,6 +447,37 @@ function noInfo(cc, rows, reg) {
   for (const r of rows) { if (!Array.isArray(r) || !re.test(String(r[2]))) continue; for (const k of keysOf(cc, r)) { const ev = reg.get(k); if (!ev || ev.noinfo) continue; reg.set(k, Object.assign(ev.map((e) => (e[1] && e[1][1] !== 'C' ? [e[0], [null].concat(e[1].slice(1))] : e)), { noinfo: true })); n++; } }
   return n;
 }
+// contorni dei paesi (js/eu-outlines.js), letti una volta: in che paese sta una fermata
+let OUTL; async function outl() { if (OUTL !== undefined) return OUTL; try { const f = path.join(__dirname, '..', 'js', 'eu-outlines.js'), js = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : await (await get(SITE + '/js/eu-outlines.js')).text(); OUTL = JSON.parse(js.slice(js.indexOf('{', js.indexOf('TB_EUOUT')), js.lastIndexOf('}') + 1)); } catch (e) { OUTL = null; console.log('contorni dei paesi non letti: ' + e.message); } return OUTL; }
+const pipR = (x, y, r) => { let c = false; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) { const xi = r[i], yi = r[i + 1], xj = r[j], yj = r[j + 1]; if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c; } return c; };
+const inOut = (OUT, cc, p) => { const o = OUT && OUT[cc]; if (!o || !p) return false; const rings = Array.isArray(o[0]) ? o : [o]; let c = false; for (const r of rings) if (pipR(p[1], p[0], r)) c = !c; return c; };
+// «Zero fisso» dopo il confine (22.12.2026, European Sleeper 401 Bruxelles–Milano: «100 % puntuale, 0 minuti» con +17 e +27 nei Paesi Bassi). Il feed olandese
+// a volte segue un treno fino all'estero con ritardi veri (lo stesso 401 del 20.12: +74 a Como, valori che cambiano ogni ora), altre volte dopo il confine
+// lascia uno 0 che non cambia più fino all'arrivo: è «non lo so». Misura sul 18.12: 11 treni su 91 che finiscono all'estero; dei 7 con una copia in un altro
+// archivio 5 avevano 10+ minuti (ICE 141 per Berlino +157, ES 453 per Praga +103); tra quelli seguiti davvero 8 su 60. Regola: il treno finisce fuori dal
+// paese, l'ultimo valore prima dell'arrivo è 0 e non è cambiato per FLAT_H ore contate dall'ultima fermata nel paese → dopo 90 minuti da lì è senza dato
+// (si scrive nel registro un'uscita dal feed: vale la regola GONE_MS, e il treno può prendere il ritardo dal paese vicino).
+const FLATZ = { nl: 1 }, FLAT_H = process.env.FLAT_H != null ? +process.env.FLAT_H : 3;
+function flatZero(cc, rows, reg, pos, OUT) {
+  if (!FLATZ[cc] || !FLAT_H || !reg || !reg.get || !pos || !OUT || !OUT[cc]) return 0; let n = 0;
+  for (const r of rows) {
+    if (!Array.isArray(r) || r.length < 10) continue;
+    const m = Math.floor((r.length - 4) / 3), pl = pos.get(xbSid(r[4 + 3 * (m - 1)])); if (!pl || inOut(OUT, cc, pl)) continue;
+    let home = null; for (let j = m - 1; j >= 0; j--) { const p = pos.get(xbSid(r[4 + 3 * j])); if (p && inOut(OUT, cc, p)) { home = (r[3] + r[4 + 3 * j + 2]) * 1000; break; } }
+    const arr = (r[3] + r[r.length - 2]) * 1000, dep = r[3] * 1000; if (home == null) home = dep;
+    for (const k of keysOf(cc, r)) {
+      const ev = reg.get(k); if (!ev || !ev.length || ev.fz) continue;
+      let lastI = -1, chg = 0, prev;   // ultimo evento prima dell'arrivo e ora dell'ultimo CAMBIO di valore (il battito riscrive lo stesso valore)
+      for (let i = 0; i < ev.length && ev[i][0] <= arr + 15 * 60000; i++) { if (ev[i][0] < dep - 40 * 3600000) continue; const v = ev[i][1] ? JSON.stringify(ev[i][1]) : '-'; if (v !== prev) { chg = ev[i][0]; prev = v; } lastI = i; }
+      if (lastI < 0) break; const lv = ev[lastI][1]; if (!lv || lv[0] !== 0 || lv[1] === 'C') break;
+      const base = Math.max(chg, home); if (arr - base < FLAT_H * 3600000) break;
+      const cut = base + 90 * 60000, keep = ev.filter((e) => e[0] <= base || e[0] > arr + 6 * 3600000);
+      keep.push([Math.max(cut - GONE_MS, base + 1), null]); keep.sort((a, b) => a[0] - b[0]);
+      reg.set(k, Object.assign(keep, { fz: 1 })); n++; break;
+    }
+  }
+  return n;
+}
 const HOLD = [[['de', 'nl'], /^RB ?56\b|Bentheimer/]];
 const xbHold = (cc, r, cc2, r2) => HOLD.some(([cs, re]) => cs.includes(cc) && cs.includes(cc2) && (re.test(String(r[2])) || re.test(String(r2[2]))));
 // Tratto in comune tra il treno r e la sua copia r2: [partenza dalla fermata prima della prima in comune, arrivo all'ultima in comune] sul treno r, ore d'orario in secondi;
@@ -652,7 +683,7 @@ async function dayData(ccs, day, dir, noreg) {
     try {
       s.tt = dir ? JSON.parse(fs.readFileSync(path.join(dir, 'tt-' + cc + '.json'), 'utf8')) : await (await get(SITE + '/api/live/tt/' + (cc === 'ch' ? day + '?c=2' : cc + '-' + day + '?v=1'))).json();
       s.text = noreg ? '' : dir ? fs.readFileSync(path.join(dir, 'reg-' + cc + '.txt'), 'utf8') : await (await get(SITE + '/api/social/dl/' + cc + '/day/' + day + '?to=' + toHour(day), true)).text();
-      if (cc !== 'ch') { s.rows = realRows(cc, s.tt.t); s.reg = await regOf(cc, s.text, day, dir); noInfo(cc, s.rows, s.reg); try { s.pos = await stationsOf(cc); } catch (e) { s.pos = null; } }
+      if (cc !== 'ch') { s.rows = realRows(cc, s.tt.t); s.reg = await regOf(cc, s.text, day, dir); noInfo(cc, s.rows, s.reg); try { s.pos = await stationsOf(cc); } catch (e) { s.pos = null; } s.flat = flatZero(cc, s.rows, s.reg, s.pos, await outl()); if (s.flat) console.log(cc, 'zero fisso dopo il confine: tolto a', s.flat, 'treni'); }
       else {
         // orario del giorno dopo: serve a ritrovare i treni quando il feed cambia versione dell'orario a metà giornata (chAlias)
         if (!dir) try { const nd = new Date(Date.UTC(+day.slice(0, 4), +day.slice(4, 6) - 1, +day.slice(6, 8)) + 86400000).toISOString().slice(0, 10).replace(/-/g, ''); const r2 = await get(SITE + '/api/live/tt/' + nd + '?c=2'); s.tt.next = await r2.json(); } catch (e) { /* senza: resta l'abbinamento per id */ }
@@ -922,5 +953,5 @@ async function main() {
   console.log('caricato:', r.status, await r.text());
   if (!r.ok) throw new Error('caricamento fallito');
 }
-module.exports = { noInfo, chResolve, chAlias, chAdded, parseReg, keysOf, delayOf, finalOf, joinUk, summarize, summarizeCh, gpsDelay, stationsOf, usable, toHour, exactFi, exactSe, exactOf, exactDay, regOf, noStops, exactUk, ukStops, realRows, perStop, perStopReg, far, matchPairs, winEv, plx, setPlx, plxLoad, dedupeTop, ROWOF, dayData, chRows, chLast, chStops, SRC, xbHold, xbWin, pairNum };
+module.exports = { noInfo, flatZero, chResolve, chAlias, chAdded, parseReg, keysOf, delayOf, finalOf, joinUk, summarize, summarizeCh, gpsDelay, stationsOf, usable, toHour, exactFi, exactSe, exactOf, exactDay, regOf, noStops, exactUk, ukStops, realRows, perStop, perStopReg, far, matchPairs, winEv, plx, setPlx, plxLoad, dedupeTop, ROWOF, dayData, chRows, chLast, chStops, SRC, xbHold, xbWin, pairNum };
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
