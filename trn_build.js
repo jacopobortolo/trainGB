@@ -95,7 +95,9 @@ function trainsDay(cc, rows, reg, pos, bor) {
     if (fin.d != null && bor && bor.fix) { const x = bor.fix(cc, r); if (x) { if (x.hold || (x.end && x.d == null)) continue; bdl = x.dl.slice(); if (x.end) fin = { d: x.d, c: false }; } }
     // arrivo oltre il confine (D.cutRows, dal 22.12.2026): i ritardi propri alle fermate di casa restano; oltre vale la copia nel paese vicino, altrimenti
     // il treno resta nello storico con l'arrivo sconosciuto (UNK) invece di uscirne
-    const cut = !!fin.cut, ownDl = cut ? D.perStop(cc, r, reg, pos) : null;
+    const cut = !!fin.cut; let ownDl = cut ? D.perStop(cc, r, reg, pos) : null;
+    // anche qui vale il confronto tra archivi alle fermate in comune (uno dice 0, l'altro un ritardo → il ritardo): prima per i treni tagliati si saltava
+    if (cut && bor && bor.fix) { const x = bor.fix(cc, r); if (x) { if (x.hold) continue; ownDl = x.dl.slice(); if (x.d != null) { fin = { d: x.d, c: false }; bdl = ownDl; } } }
     if (fin.d == null && !fin.c && bor) { const b = bor(cc, r); if (b) { fin = { d: b.d, c: false }; bdl = ownDl ? ownDl.map((v, j) => (v != null ? v : b.dl[j])) : b.dl; } }   // treno di confine senza dato: ritardo a ogni fermata dalla copia nel paese vicino (tools/dl_day.js)
     if (fin.d == null && !fin.c && cut && ownDl && ownDl.some((v) => v != null)) { fin = { d: UNK, c: false }; bdl = ownDl; }
     const nodata = fin.d == null && !fin.c;   // nessun dato: non entra (ma la chiave serve alla pulizia: trainsDay.nod)

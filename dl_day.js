@@ -259,14 +259,15 @@ async function regOf(cc, text, day, dir) {
 // misurato). Non per i paesi con gli orari reali dalla fonte (SRC), con il ritardo dalla posizione (GPS) e per la Svizzera. OWN_CARRY=0 (ambiente) = spenta.
 const OWN_CARRY = process.env.OWN_CARRY != null ? +process.env.OWN_CARRY : 90, CUT = new WeakMap();
 function cutRows(cc, rows, pos, OUT) {
-  if (!OWN_CARRY || SRC[cc] || GPS[cc] || cc === 'ch' || !rows || !pos || !OUT || !OUT[cc]) return 0; let n = 0;
+  if (!OWN_CARRY || SRC[cc] || GPS[cc] || cc === 'ch' || !rows || !pos || !OUT || !OUT[cc]) return 0; let n = 0; const where = new Map();
   for (const r of rows) {
     if (!Array.isArray(r) || r.length < 10) continue;
     const m = Math.floor((r.length - 4) / 3); let home = null, c = null;
     for (let j = 0; j < m; j++) {
       const p = pos.get(xbSid(r[4 + 3 * j])); if (!p) continue;   // posizione ignota: non si taglia (mai togliere un dato a un treno interno per un elenco incompleto)
-      if (inOut(OUT, cc, p)) { home = r[4 + 3 * j + 2]; continue; }
-      if (home != null && r[4 + 3 * j + 1] - home > OWN_CARRY * 60) (c || (c = new Uint8Array(m)))[j] = 1;
+      const id = xbSid(r[4 + 3 * j]); let w = where.get(id); if (w === undefined) { w = inOut(OUT, cc, p) ? 1 : abroad(OUT, cc, p) ? 2 : 0; where.set(id, w); }   // 1 in casa, 2 all'estero, 0 né l'uno né l'altro (mare, paese senza contorno): non si taglia
+      if (w === 1) { home = r[4 + 3 * j + 2]; continue; }
+      if (w === 2 && home != null && r[4 + 3 * j + 1] - home > OWN_CARRY * 60) (c || (c = new Uint8Array(m)))[j] = 1;
     }
     if (c) { CUT.set(r, c); n++; }
   }
@@ -482,7 +483,12 @@ function noInfo(cc, rows, reg) {
 // contorni dei paesi (js/eu-outlines.js), letti una volta: in che paese sta una fermata
 let OUTL; async function outl() { if (OUTL !== undefined) return OUTL; try { const f = path.join(__dirname, '..', 'js', 'eu-outlines.js'), js = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : await (await get(SITE + '/js/eu-outlines.js')).text(); OUTL = JSON.parse(js.slice(js.indexOf('{', js.indexOf('TB_EUOUT')), js.lastIndexOf('}') + 1)); } catch (e) { OUTL = null; console.log('contorni dei paesi non letti: ' + e.message); } return OUTL; }
 const pipR = (x, y, r) => { let c = false; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) { const xi = r[i], yi = r[i + 1], xj = r[j], yj = r[j + 1]; if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c; } return c; };
-const inOut = (OUT, cc, p) => { const o = OUT && OUT[cc]; if (!o || !p) return false; const rings = Array.isArray(o[0]) ? o : [o]; let c = false; for (const r of rings) if (pipR(p[1], p[0], r)) c = !c; return c; };
+// dentro il paese = dentro UNO QUALSIASI dei suoi anelli (dal 22.12.2026; prima a parità pari/dispari: le città-regione, che nei contorni sono un anello dentro
+// l'anello del paese, risultavano fuori: Vienna, Praga, Berlino, Brema)
+const inOut = (OUT, cc, p) => { const o = OUT && OUT[cc]; if (!o || !p) return false; const rings = Array.isArray(o[0]) ? o : [o]; for (const r of rings) if (pipR(p[1], p[0], r)) return true; return false; };
+// all'estero = fuori dal proprio paese E dentro il contorno di un altro: una stazione sulla costa che il contorno semplificato lascia in mare (Lisboa Oriente)
+// non è estera
+const abroad = (OUT, cc, p) => { if (!OUT || !p || inOut(OUT, cc, p)) return false; for (const c2 in OUT) if (c2 !== cc && inOut(OUT, c2, p)) return true; return false; };
 // «Zero fisso» dopo il confine (22.12.2026, European Sleeper 401 Bruxelles–Milano: «100 % puntuale, 0 minuti» con +17 e +27 nei Paesi Bassi). Il feed olandese
 // a volte segue un treno fino all'estero con ritardi veri (lo stesso 401 del 20.12: +74 a Como, valori che cambiano ogni ora), altre volte dopo il confine
 // lascia uno 0 che non cambia più fino all'arrivo: è «non lo so». Misura sul 18.12: 11 treni su 91 che finiscono all'estero; dei 7 con una copia in un altro
@@ -776,7 +782,7 @@ async function dayData(ccs, day, dir, noreg) {
   let OUT = null;
   try { const f = path.join(__dirname, '..', 'js', 'eu-outlines.js'), js = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : await (await get(SITE + '/js/eu-outlines.js')).text(); OUT = JSON.parse(js.slice(js.indexOf('{', js.indexOf('TB_EUOUT')), js.lastIndexOf('}') + 1)); } catch (e) { console.log('contorni dei paesi non letti: tra due ritardi diversi vale il proprio (' + e.message + ')'); }
   const pipR = (x, y, r) => { let c = false; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) { const xi = r[i], yi = r[i + 1], xj = r[j], yj = r[j + 1]; if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c; } return c; };
-  const inCc = (cc, p) => { const o = OUT && OUT[cc]; if (!o || !p) return false; const rings = Array.isArray(o[0]) ? o : [o]; let c = false; for (const r of rings) if (pipR(p[1], p[0], r)) c = !c; return c; };
+  const inCc = (cc, p) => { const o = OUT && OUT[cc]; if (!o || !p) return false; const rings = Array.isArray(o[0]) ? o : [o]; for (const r of rings) if (pipR(p[1], p[0], r)) return true; return false; };   // uno qualsiasi degli anelli (città-regione)
   // treni tenuti senza dato anche con la regola nuova: il valore «vincente» non è credibile (RB56 Bad Bentheim–Coevorden: +40 fisso nel feed olandese su più treni)
   const fixed = new Map();
   bor.fix = (cc, r) => {
