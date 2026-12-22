@@ -177,7 +177,7 @@ def from_db(rows, stations=None, sess=None, now=None, nums=None, canc=None):   #
                     continue   # senza previsione (solo orario) o fermata soppressa: nessun dato
                 pt = ts(e['timeSchedule'])
                 dl = round((ts(e['time']) - pt) / 60)
-                if not -60 <= dl <= 180:
+                if not -60 <= dl <= 480:   # 8 ore come negli altri paesi (dal 22.12.2026; prima 3: un treno molto in ritardo restava senza dato da DB)
                     continue
                 info = e.get('journeyInfo') or {}
                 st = info.get('scheduledStartTime')
