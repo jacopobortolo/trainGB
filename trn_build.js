@@ -417,7 +417,7 @@ const SG_GENERIC = /^(hauptbahnhof|hbf|bahnhof|zob|busbahnhof|gare|station|stazi
 const sgKm = (a, b) => { const dy = (a[0] - b[0]) * 111.2, dx = (a[1] - b[1]) * 111.2 * Math.cos((a[0] + b[0]) * 0.00872665); return Math.sqrt(dx * dx + dy * dy); };
 // trains = [{ n, k, dest, e: [[id, voce di stEntries], …] }], names = stNames(…) = [[nome, [id], treni]], pos = Map id → [lat, lon],
 // home(p) = 1 nel proprio paese, 0 in un altro, -1 in nessuno (costa, contorni semplificati: vale come proprio)
-function sgBuild(cc, trains, names, pos, home, day) {
+function sgBuild(cc, trains, names, pos, home, day, all) {   // all (facoltativo) = Map id → nome di TUTTO l'elenco del paese, anche dei codici senza treni
   const byId = new Map(); for (const t of trains) for (const [id, v] of t.e) (byId.get(id) || byId.set(id, []).get(id)).push([t, v]);
   const out = Array.from({ length: TRN_PB }, () => ({ v: 1, cc, day, t: {} })), list = [], foreign = [], skip = { pos: 0, dup: 0, far: 0 }, used = new Map(), places = [];
   const alias = [];   // [indirizzo di prima, indirizzo di adesso]: una stazione che aveva due pagine (due codici, due nomi nel feed) ne ha una
@@ -457,12 +457,28 @@ function sgBuild(cc, trains, names, pos, home, day) {
     e.L = e.tr >= SG_MIN_TR && e.m >= SG_MIN_M ? 1 : 0;
     const prev = used.get(slug);
     if (prev && prev.tr >= e.tr) continue;   // due stazioni con lo stesso slug: resta la più grande
-    Object.defineProperty(e, '_seen', { value: seen, enumerable: false }); Object.defineProperty(e, '_p', { value: c.p, enumerable: false });   // per le pagine delle tratte (rtBuild), non finiscono nel JSON
+    Object.defineProperty(e, '_seen', { value: seen, enumerable: false }); Object.defineProperty(e, '_p', { value: c.p, enumerable: false }); Object.defineProperty(e, '_ids', { value: c.ids, enumerable: false });   // per le pagine delle tratte (rtBuild), non finiscono nel JSON
     used.set(slug, e); out[trnSB(slug, TRN_PB)].t[slug] = e; places.push([c.p, name]);
   }
   // in elenco anche le più grandi del paese, se le soglie ne lasciano poche (archivi con pochi treni misurati)
   [...used.entries()].filter((q) => q[1].m >= SG_TOP_M).sort((a, b) => b[1].tr - a[1].tr).slice(0, SG_TOP).forEach((q) => { q[1].L = 1; });
   for (const [slug, e] of used) if (e.L) list.push([slug, e.n, e.tr]);
+  // Codici dell'elenco senza treni in questi giorni: di solito il codice di PRIMA di un cambio d'orario (in Germania il codice nasce da nome e
+  // coordinate, e il 13.12.2026 è cambiato per 386 stazioni). La loro pagina spariva (404) quando i treni uscivano dalla finestra di 8 giorni,
+  // anche se la stazione ha una pagina col codice nuovo (pforzheim-hauptbahnhof e pforzheim-hbf, visto il 23.12.2026). Ora l'indirizzo che nasce
+  // dal loro nome del feed rimanda alla pagina con lo stesso nome entro 1,5 km (stessa regola dei codici con i treni). Un indirizzo conteso da
+  // due pagine diverse non rimanda a nessuna.
+  if (all && all.size) {
+    const byN = new Map(), got = new Set(), old = new Map();
+    for (const [slug, e] of used) { (byN.get(e.n) || byN.set(e.n, []).get(e.n)).push([slug, e]); for (const id of e._ids || e.ids) got.add(id); }
+    for (const [id, nm] of all) {
+      if (got.has(id)) continue; const c = byN.get(nm), p = pos.get(id); if (!c || !p || !isFinite(p[0]) || !isFinite(p[1])) continue;
+      const sl = trnSlug(slugName(cc, id, nm)); if (!sl || sl.length < 2 || SG_GENERIC.test(sl) || used.has(sl)) continue;
+      const hit = c.find((q) => sgKm(q[1]._p, p) <= 1.5); if (!hit) continue;
+      old.set(sl, old.has(sl) && old.get(sl) !== hit[0] ? '' : hit[0]);
+    }
+    const have = new Set(alias.map((q) => q[0])); for (const [sl, to] of old) if (to && !have.has(sl)) alias.push([sl, to]);
+  }
   return { out, list: list.sort((a, b) => b[2] - a[2] || (a[0] < b[0] ? -1 : 1)), foreign, places, skip, used, alias: alias.filter((q) => !used.has(q[0]) && used.has(q[1])) };
 }
 // ---- pagine delle tratte (dal 18.12.2026): /route/<paese>/<slugA>--<slugB>, «Milano Centrale – Roma Termini», dalle voci delle stazioni in elenco ----
@@ -784,7 +800,7 @@ async function main() {
         posAll[cc] = P;
         // elenco dei nomi: quinto campo = paese in cui la stazione STA, se non è quello dell'archivio (Kyiv nell'orario polacco compariva come «Polonia»)
         { const occ = Object.keys(R).filter((c2) => c2 !== cc), O = await outlines().catch(() => null); for (const z of stNamesAll[cc].s) { const p = P.get(z[1][0]); if (!p || own.pt(p) != null) continue; const i = oth.findIndex((f) => f.pt(p) != null); let c2 = i >= 0 ? occ[i] : null; if (!c2 && O) c2 = Object.keys(O).find((c) => c !== cc && !R[c] && O[c].some((r) => pip(p[1], p[0], r))) || null; if (c2) { while (z.length < 4) z.push(0); z[4] = c2; } } }
-        sgAll[cc] = sgBuild(cc, sgT, stNamesAll[cc].s, P, home, day);
+        sgAll[cc] = sgBuild(cc, sgT, stNamesAll[cc].s, P, home, day, cc === 'ch' ? null : await namesOf(cc).catch(() => null));
         try { rtAll[cc] = rtBuild(cc, sgAll[cc], day); console.log(cc, 'pagine delle tratte:', rtAll[cc].list.length, 'su', rtAll[cc].pairs, 'coppie'); } catch (e2) { console.log(cc, 'pagine delle tratte:', e2.message); }
         console.log(cc, 'pagine delle stazioni:', sgAll[cc].places.length, 'stazioni,', sgAll[cc].list.length, 'in elenco; senza pagina:', JSON.stringify(sgAll[cc].skip));
       } catch (e) { console.log(cc, 'pagine delle stazioni:', e.message); }
