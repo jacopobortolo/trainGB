@@ -285,14 +285,25 @@ function stIndex(cc, entries, day, prevB) {
 // elenco dei nomi per la ricerca: fermate con lo stesso nome unite (Svizzera, Germania: più id per una stazione), ordine per numero di treni
 // Il nome di una fermata è quello più frequente tra i treni che la servono (nomi vecchi rimasti per posizione in alcuni treni non contano).
 /* La stessa stazione in più archivi (München Hbf nell'orario tedesco, «München Hauptbahnhof» in quello austriaco, «Munich» in quello francese) = un LUOGO:
- * sesto campo delle voci dell'elenco dei nomi = numero del luogo (0 = solo in questo archivio). Due voci sono lo stesso luogo se stanno entro 300 m e sono
- * di archivi diversi, oppure hanno lo stesso nome. Serve alla ricerca tra due stazioni di /train: un elenco solo per tutti i paesi, treni cercati in ogni
- * archivio che ha tutte e due le stazioni. c = { paese: { s: [voci] } }, posAll = { paese: Map id → [lat, lon] }; un paese non rifatto in questo giro
- * (senza posizioni) tiene i numeri che aveva (old), e allora i paesi rifatti riprendono i loro per nome. */
-function stPlaces(c, posAll, old) {
+ * sesto campo delle voci dell'elenco dei nomi = numero del luogo (0 = una voce sola). Serve alla ricerca tra due stazioni di /train: un elenco solo per
+ * tutti i paesi, treni cercati in ogni archivio che ha tutte e due le stazioni.
+ * Dal 23.12.2026 decide il REGISTRO delle stazioni (reg = Map 'paese:codice' → numero del luogo, da js/st-reg.js: loadReg): il luogo di una voce è quello
+ * del suo codice più servito. Non servono posizioni, quindi vale anche per i paesi non rifatti in questo giro, e i numeri non cambiano da un giro all'altro.
+ * Anche due voci dello STESSO archivio possono essere un luogo solo (Frankfurt Hbf e «Hbf tief», un nome vecchio e uno nuovo della stessa stazione).
+ * Senza registro (non letto) la regola di prima: due voci sono lo stesso luogo se stanno entro 300 m e sono di archivi diversi, oppure hanno lo stesso
+ * nome; si ricalcola solo se ci sono le posizioni di tutti i paesi (posAll = { paese: Map id → [lat, lon] }), altrimenti i paesi rifatti riprendono per
+ * nome il numero che avevano (old = { paese: Map nome → numero }, letto PRIMA di sostituire le voci: vedi dove si chiama). */
+function stPlaces(c, posAll, old, reg) {
+  if (reg) {
+    const cnt = new Map();
+    for (const cc of Object.keys(c)) for (const z of c[cc].s) { while (z.length < 5) z.push(0); z[5] = reg.get(cc + ':' + z[1][0]) || 0; if (z[5]) cnt.set(z[5], (cnt.get(z[5]) || 0) + 1); }
+    for (const cc of Object.keys(c)) for (const z of c[cc].s) if (z[5] && cnt.get(z[5]) < 2) z[5] = 0;
+    let n = 0; for (const v of cnt.values()) if (v > 1) n++;
+    return n;
+  }
   const full = Object.keys(c).every((cc) => posAll[cc]);
   if (!full) {
-    for (const cc of Object.keys(c)) { if (!posAll[cc]) continue; const o = new Map(((old && old[cc] && old[cc].s) || []).map((z) => [z[0], z[5] || 0])); for (const z of c[cc].s) { while (z.length < 5) z.push(0); z[5] = o.get(z[0]) || 0; } }
+    for (const cc of Object.keys(c)) { if (!posAll[cc]) continue; const o = (old && old[cc]) || new Map(); for (const z of c[cc].s) { while (z.length < 5) z.push(0); z[5] = o.get(z[0]) || 0; } }
     return 0;
   }
   const pts = [];
@@ -309,6 +320,26 @@ function stPlaces(c, posAll, old) {
   const num = new Map(); let n = 0;
   pts.forEach((q, i) => { const r = find(i); if (size.get(r) < 2) return; if (!num.has(r)) num.set(r, ++n); q.z[5] = num.get(r); });
   return n;
+}
+// Registro delle stazioni per stPlaces: 'paese:codice' → numero del luogo, per i luoghi con più codici (gli altri codici stanno da soli). Dal file locale
+// o dal sito; non letto o di forma inattesa = null, e stPlaces usa la regola di prima (il giro lo scrive).
+let STREG = null;
+function regParse(js) {
+  const body = JSON.parse((/=\s*("[\s\S]*")\s*;/.exec(js || '') || [])[1] || 'null'); if (typeof body !== 'string') throw new Error('forma non riconosciuta');
+  const m = new Map();
+  for (const l of body.split('\n')) { const f = l.split('|'), n = +f[0]; if (f.length < 4 || !(n > 0)) continue; for (let i = 3; i < f.length; i++) m.set(f[i], n); }
+  if (m.size < 1000) throw new Error('troppo corto: ' + m.size);
+  return m;
+}
+async function loadReg() {
+  const f = path.join(__dirname, '..', 'js', 'st-reg.js'); let js = null;
+  if (fs.existsSync(f)) js = fs.readFileSync(f, 'utf8');
+  else for (let i = 0; i < 3 && js == null; i++) {
+    try { js = await (await get(SITE + '/js/st-reg.js?x=' + Math.floor(Date.now() / 3600000) + (i ? '-' + i : ''))).text(); }
+    catch (e) { if (i < 2) await new Promise((r) => setTimeout(r, 4000 * (i + 1))); }
+  }
+  try { STREG = regParse(js); console.log('  registro delle stazioni:', STREG.size, 'codici in luoghi con più codici'); }
+  catch (e) { STREG = null; console.log('  registro delle stazioni non letto (' + e.message + '): luoghi dell\'elenco dei nomi con la regola di prima'); }
 }
 function stNames(trains, extra = {}, cc) {   // con cc: quarto campo = treni a lunga percorrenza che fermano lì (la ricerca li pesa di più)
   const votes = new Map();
@@ -709,7 +740,7 @@ async function putShard(name, obj) {
   return body.length;
 }
 async function main() {
-  await loadRaw();
+  await loadRaw(); await loadReg();
   const args = process.argv.slice(2), dirI = args.indexOf('--dir'), dir = dirI >= 0 ? args[dirI + 1] : '', onlyI = args.indexOf('--only');
   const day = args.find((a) => /^\d{8}$/.test(a)) || new Date(Date.now() - 86400000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Zurich' }).replace(/-/g, '');
   const up = args.includes('--upload'), final = args.includes('--final') || args.includes('--redo'), redo = args.includes('--redo'); if (up && !KEY) throw new Error('manca SOCIAL_CRON_KEY');
@@ -813,9 +844,14 @@ async function main() {
   // elenco dei nomi: i paesi rifatti adesso al posto dei loro vecchi, gli altri come erano (un paese con errori resta con l'indice di ieri)
   if (Object.keys(stNamesAll).length) {
     let nm = { v: 1, day, c: {} };
+    // i numeri di luogo di ieri vanno letti PRIMA di mettere i paesi rifatti al posto dei vecchi: nm.c è lo stesso oggetto di oldNames.c. Fino al 23.12.2026
+    // si leggevano dopo, cioè dalle voci nuove ancora senza numero: appena un paese non veniva rifatto (la Romania, senza treni negli ultimi 8 giorni)
+    // tutti i luoghi andavano a zero e ogni stazione compariva una volta per archivio («Hamburg Hbf» sei volte)
+    const oldPl = {}; if (oldNames && oldNames.c) for (const cc of Object.keys(oldNames.c)) oldPl[cc] = new Map((oldNames.c[cc].s || []).map((z) => [z[0], z[5] || 0]));
     if (up && oldNames && oldNames.c) nm.c = oldNames.c;
     Object.assign(nm.c, stNamesAll); nm.day = day;
-    stPlaces(nm.c, posAll, oldNames && oldNames.c);
+    const npl = stPlaces(nm.c, posAll, oldPl, STREG);
+    console.log('elenco dei nomi: luoghi con più voci', npl, STREG ? '(registro)' : '(regola di prima)');
     if (up) bytes += await putShard('n/0', nm); else if (outDir) fs.writeFileSync(path.join(outDir, 'n-0.json'), JSON.stringify(nm));
     console.log('indice per stazione: paesi', Object.keys(stNamesAll).length, ', secchi scritti', stWrote);
   }
@@ -895,5 +931,5 @@ async function main() {
     }
   }
 }
-module.exports = { RAWN, UNK, rtBuild, sgBuild, sgFix, sgLinks, sgKm, pgOk, trnShow, pgVariant, pgIndex, pgDedupe, pgListed, trnSlug, trnSB, TRN_PB, stEntries, stIndex, stNames, stPlaces, fitHist, typeOf, zoneFinder, pip, dayFacts, summarizeFacts, weekRuns, catOf, perStop, numOf, nbNum, trainsDay, trainsCh, merge, unmerge, dayNum };
+module.exports = { RAWN, UNK, rtBuild, sgBuild, sgFix, sgLinks, sgKm, pgOk, trnShow, pgVariant, pgIndex, pgDedupe, pgListed, trnSlug, trnSB, TRN_PB, stEntries, stIndex, stNames, stPlaces, regParse, fitHist, typeOf, zoneFinder, pip, dayFacts, summarizeFacts, weekRuns, catOf, perStop, numOf, nbNum, trainsDay, trainsCh, merge, unmerge, dayNum };
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
