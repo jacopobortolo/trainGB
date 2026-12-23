@@ -739,6 +739,17 @@ async function putShard(name, obj) {
   if (!r.ok) throw new Error(name + ' → PUT ' + r.status + ' ' + (await r.text()));
   return body.length;
 }
+// unisce i cassetti delle fette nell'ordine delle fette (0…N-1), qualunque sia l'ordine in cui sono state lette; dà il numero dei treni con un numero
+function joinSlots(slots, into, index) {
+  let ntr = 0;
+  for (const B of slots) {
+    if (!B) continue;
+    for (const k of Object.keys(into)) for (const q of B[k] || []) into[k].push(q);
+    for (const [b, e] of B.idx || []) (index[b] || (index[b] = [])).push(e);
+    ntr += B.ntr || 0;
+  }
+  return ntr;
+}
 async function main() {
   await loadRaw(); await loadReg();
   const args = process.argv.slice(2), dirI = args.indexOf('--dir'), dir = dirI >= 0 ? args[dirI + 1] : '', onlyI = args.indexOf('--only');
@@ -782,7 +793,12 @@ async function main() {
     }
     let ntr = 0; const means = [], stE = [], stTr = [], pgV = [], sgT = []; let ccErr = 0;
     const readAll = up || idxOnly;   // senza --upload né --index-only: prova in locale, fette vuote
+    // Le fette si leggono 4 alla volta e finiscono nell'ordine in cui risponde la rete: ogni fetta mette i suoi treni in un cassetto suo (slots[sh]) e
+    // dopo si uniscono nell'ordine delle fette. Fino al 23.12.2026 finivano direttamente negli elenchi comuni, nell'ordine d'arrivo: due giri sugli
+    // stessi dati davano pagine diverse dove c'erano treni a pari merito (un altro «treno più puntuale», un'altra variante sulla pagina di una tratta).
+    const slots = [];
     await pool(4, Array.from({ length: TRN_N[cc] }, (_, i) => i), async (sh) => {   // 4 fette alla volta (prima una: 9 minuti per tutto il giro)
+      const B = slots[sh] = { stE: [], stTr: [], sgT: [], pgV: [], means: [], best: [], worst: [], idx: [], ntr: 0 };
       try {
         const name = cc + '/' + sh; let renamedSh = false;
         const [shard0, hist0] = readAll ? await Promise.all([readShard(name), readShard('h' + name)]) : [null, null];
@@ -799,16 +815,16 @@ async function main() {
             const w = weekRuns(t, dn), ok = w.filter((v) => v !== -999), dur = (mOf(t.tm[t.tm.length - 1]) - mOf(t.tm[0]) + 1440) % 1440;
             if (ok.length >= 5) {
               const mean = ok.reduce((a, v) => a + Math.max(0, v), 0) / ok.length, item = [cc, k, t.n, t.nm[0], t.nm[t.nm.length - 1], ok.length, Math.round(mean * 10) / 10, dur, w.length - ok.length];
-              if (ok.every((v) => v <= 2) && dur >= 120) best.push(item);
-              worst.push(item);
+              if (ok.every((v) => v <= 2) && dur >= 120) B.best.push(item);
+              B.worst.push(item);
             }
             const m28 = []; for (let i = Math.max(0, dn - 27 - t.d0); i < t.f.length; i++) { const v = t.f[i]; if (isNum(v)) m28.push(Math.max(0, v)); }
-            if (m28.length >= 3) means.push(m28.reduce((a, v) => a + v, 0) / m28.length);
+            if (m28.length >= 3) B.means.push(m28.reduce((a, v) => a + v, 0) / m28.length);
           }
-          { const e = stEntries(k, t, stDn, (hist.t && hist.t[k]) || t.r); if (e.length) { for (const q of e) stE.push(q); stTr.push(t); sgT.push({ n: t.n, k, dest: (t.nm || [])[t.ids.length - 1] || t.ids[t.ids.length - 1], e }); } }   // indice per stazione
-          if (!PG_SKIP.has(cc)) { const pv = pgVariant(k, t, stDn, cc); if (pv) pgV.push(pv); }   // pagine dei treni
-          const num = trnNum(t.n); if (num == null) continue; ntr++;
-          (index[trnBucket(num)] || (index[trnBucket(num)] = [])).push([cc, k, t.n, t.nm[0], t.nm[t.nm.length - 1], t.tm[0], num, t.d0 + t.f.length - 1]);   // ottavo campo: ultimo giorno con una corsa (la ricerca tiene la variante più recente)
+          { const e = stEntries(k, t, stDn, (hist.t && hist.t[k]) || t.r); if (e.length) { for (const q of e) B.stE.push(q); B.stTr.push(t); B.sgT.push({ n: t.n, k, dest: (t.nm || [])[t.ids.length - 1] || t.ids[t.ids.length - 1], e }); } }   // indice per stazione
+          if (!PG_SKIP.has(cc)) { const pv = pgVariant(k, t, stDn, cc); if (pv) B.pgV.push(pv); }   // pagine dei treni
+          const num = trnNum(t.n); if (num == null) continue; B.ntr++;
+          B.idx.push([trnBucket(num), [cc, k, t.n, t.nm[0], t.nm[t.nm.length - 1], t.tm[0], num, t.d0 + t.f.length - 1]]);   // ottavo campo: ultimo giorno con una corsa (la ricerca tiene la variante più recente)
         }
         if (up && (changed || dropped || (renamedSh && !idxOnly))) {
           bytes += await putShard(name, shard); wrote++;
@@ -817,6 +833,7 @@ async function main() {
         }
       } catch (e) { shardErr++; ccErr++; console.log(cc + '/' + sh, 'archivio:', e.message); }   // una fetta fallita non ferma le altre del paese
     });
+    ntr += joinSlots(slots, { stE, stTr, sgT, pgV, means, best, worst }, index);
     // indice per stazione del paese: solo se tutte le sue fette sono state lette (con una fetta mancante i suoi treni sparirebbero dalla ricerca)
     if (ccErr) console.log(cc, 'indice per stazione non rifatto:', ccErr, 'fette con errore');
     else if (stTr.length) {
@@ -931,5 +948,5 @@ async function main() {
     }
   }
 }
-module.exports = { RAWN, UNK, rtBuild, sgBuild, sgFix, sgLinks, sgKm, pgOk, trnShow, pgVariant, pgIndex, pgDedupe, pgListed, trnSlug, trnSB, TRN_PB, stEntries, stIndex, stNames, stPlaces, regParse, fitHist, typeOf, zoneFinder, pip, dayFacts, summarizeFacts, weekRuns, catOf, perStop, numOf, nbNum, trainsDay, trainsCh, merge, unmerge, dayNum };
+module.exports = { RAWN, UNK, rtBuild, sgBuild, sgFix, sgLinks, sgKm, pgOk, trnShow, pgVariant, pgIndex, pgDedupe, pgListed, trnSlug, trnSB, TRN_PB, stEntries, stIndex, stNames, stPlaces, regParse, joinSlots, fitHist, typeOf, zoneFinder, pip, dayFacts, summarizeFacts, weekRuns, catOf, perStop, numOf, nbNum, trainsDay, trainsCh, merge, unmerge, dayNum };
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
