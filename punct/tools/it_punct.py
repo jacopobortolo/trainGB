@@ -132,13 +132,27 @@ def add(dst, src, n):
         else: dst[k] = a + v
 
 
+def feed_names(cc):
+    """Nomi del feed delle righe che l'elenco chiama col nome unico (js/st-raw.js, «paese:codice|nome del feed», dal 22.12.2026). Queste pagine tengono
+    i nomi di prima: così nomi delle stazioni, abbinamento per nome e indirizzi delle linee non cambiano quando un elenco viene rinominato."""
+    try: t = open(os.path.join(ROOT, 'js', 'st-raw.js'), encoding='utf-8').read()
+    except OSError: return {}
+    m = re.search(r'TB_STRAW = "((?:[^"\\]|\\.)*)"', t)
+    out = {}
+    for ln in (json.loads('"' + m.group(1) + '"').split('\n') if m else []):
+        k, _, n = ln.partition('|')
+        if k.startswith(cc + ':'): out[k[len(cc) + 1:]] = n
+    return out
+
+
 def our_stations():
     txt = open(os.path.join(ROOT, 'js', 'it-stations.js'), encoding='utf-8').read()
     body = re.search(r'window\.TB_UK\s*=\s*"(.*)"', txt, re.S).group(1).encode().decode('unicode_escape').encode('latin-1').decode('utf-8')
-    out = {}
+    out = {}; F = feed_names('it')
     for ln in body.split('\n'):
         p = ln.split('|')
         if len(p) < 4: continue
+        p[1] = F.get(p[0], p[1])
         k = key(p[1])
         if k not in out or not p[0].startswith('N'): out[k] = [p[1], round(float(p[2]), 4), round(float(p[3]), 4)]
     return out

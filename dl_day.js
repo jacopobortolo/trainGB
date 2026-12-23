@@ -923,6 +923,27 @@ async function stationsOf(cc) {
   for (const l of body.split('\\n')) { const p = l.split('|'); if (p.length >= 4) m.set(p[0], [+p[2], +p[3]]); }
   return m;
 }
+// Destinazione col nome unico nei «ritardi più grandi» (dal 23.12.2026): la STESSA regola del sito (js/st-dest.js con i nomi del feed di js/st-raw.js),
+// eseguita qui com'è, sul codice del capolinea della riga. Solo il testo mostrato cambia. Se un file non si legge resta il testo del feed: mai un errore.
+// rowOf: voce → riga dell'orario; rd(percorso) → testo del file (dalla cartella del sito se c'è, altrimenti da railpulse.ch)
+async function destNames(top, rowOf, rd) {
+  let n = 0;
+  try {
+    rd = rd || (async (rel) => { const f = path.join(__dirname, '..', rel); return fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : await (await get(SITE + '/' + rel + '?x=' + Math.floor(Date.now() / 3600000))).text(); });
+    const todo = top.filter((t) => rowOf.get(t) && t[0] !== 'ch' && t[0] !== 'uk' && t[2]); if (!todo.length) return 0;
+    const vm = require('vm'), sb = { window: {} }; sb.window.window = sb.window; vm.createContext(sb);
+    vm.runInContext('var window = this.window;' + (await rd('js/st-raw.js')) + '\n' + (await rd('js/st-dest.js')), sb);
+    const D = sb.window.TB && sb.window.TB.stDest; if (!D || !(await D.load())) return 0;
+    const F = new Map();
+    for (const t of todo) {
+      const cc = t[0], r = rowOf.get(t);
+      if (!F.has(cc)) { let f = null; try { const w = {}; new Function('window', await rd('js/' + cc + '-stations.js'))(w); f = D.make(cc, String(w.TB_UK || '').split('\n').map((l) => l.split('|')).filter((q) => q.length >= 4).map((q) => ({ crs: q[0], name: q[1] }))); } catch (e) { f = null; } F.set(cc, f); }
+      const f = F.get(cc); if (!f) continue;
+      const out = f(t[2], r[r.length - 3]); if (out && out !== t[2]) { t[2] = out; n++; }
+    }
+  } catch (e) { console.log('destinazioni col nome unico: non applicate (' + e.message + ')'); }
+  return n;
+}
 // ultima ora del registro da leggere: adesso (ora UTC), al massimo le 23 UTC del giorno dopo. Dal 25.11.2026 il lavoro gira due volte: di notte (provvisorio, dati
 // fino a quell'ora) e a mezzogiorno con --final (anche i treni notturni arrivati in mattinata). Così ogni treno ha il suo arrivo vero, non l'ultima previsione.
 function toHour(day, now = Date.now()) {
@@ -973,6 +994,7 @@ async function main() {
   }
   top.sort((a, b) => b[3] - a[3]);
   const top1 = dedupeTop(top, DAY.pairs); if (top1.length < top.length) console.log('ritardi più grandi: tolti', top.length - top1.length, 'doppioni di confine'); top.length = 0; top.push(...top1);
+  { const nd = await destNames(top.slice(0, 60), ROWOF); if (nd) console.log('ritardi più grandi: destinazioni col nome unico', nd); }
   const tot = Object.values(res).reduce((a, s) => [a[0] + s[0], a[1] + s[1], a[2] + s[10]], [0, 0, 0]);
   console.log('totale: corse', tot[0], 'con ritardo', tot[1], 'minuti', tot[2], '| treni di confine col ritardo dal paese vicino', nbor, '| senza dato perché due archivi dissentono', nclash);
   if (!args.includes('--upload') || onlyI >= 0 || noreg) return;
@@ -992,5 +1014,5 @@ async function main() {
   console.log('caricato:', r.status, await r.text());
   if (!r.ok) throw new Error('caricamento fallito');
 }
-module.exports = { cutRows, cutAt, OWN_CARRY, noInfo, flatZero, chResolve, chAlias, chAdded, parseReg, keysOf, delayOf, finalOf, joinUk, summarize, summarizeCh, gpsDelay, stationsOf, usable, toHour, exactFi, exactSe, exactOf, exactDay, regOf, noStops, exactUk, ukStops, realRows, perStop, perStopReg, far, matchPairs, winEv, plx, setPlx, plxLoad, dedupeTop, ROWOF, dayData, chRows, chLast, chStops, SRC, xbHold, xbWin, pairNum };
+module.exports = { destNames, cutRows, cutAt, OWN_CARRY, noInfo, flatZero, chResolve, chAlias, chAdded, parseReg, keysOf, delayOf, finalOf, joinUk, summarize, summarizeCh, gpsDelay, stationsOf, usable, toHour, exactFi, exactSe, exactOf, exactDay, regOf, noStops, exactUk, ukStops, realRows, perStop, perStopReg, far, matchPairs, winEv, plx, setPlx, plxLoad, dedupeTop, ROWOF, dayData, chRows, chLast, chStops, SRC, xbHold, xbWin, pairNum };
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });

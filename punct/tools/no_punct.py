@@ -74,12 +74,25 @@ def cached(path, sql, dry):
     return out
 
 
+def feed_names(cc):
+    """Nomi del feed delle righe che l'elenco chiama col nome unico (js/st-raw.js, «paese:codice|nome del feed», dal 22.12.2026). Queste pagine tengono
+    i nomi di prima: così nomi delle stazioni, abbinamento per nome e indirizzi delle linee non cambiano quando un elenco viene rinominato."""
+    try: t = open(os.path.join(ROOT, 'js', 'st-raw.js'), encoding='utf-8').read()
+    except OSError: return {}
+    m = re.search(r'TB_STRAW = "((?:[^"\\]|\\.)*)"', t)
+    out = {}
+    for ln in (json.loads('"' + m.group(1) + '"').split('\n') if m else []):
+        k, _, n = ln.partition('|')
+        if k.startswith(cc + ':'): out[k[len(cc) + 1:]] = n
+    return out
+
+
 def stations():
     s = open(os.path.join(ROOT, 'js', 'no-stations.js'), encoding='utf-8').read()
-    U = {}
+    U = {}; F = feed_names('no')
     for line in re.search(r'TB_UK = "(.*?)";', s, re.S).group(1).split('\\n'):
         p = line.split('|')
-        if len(p) >= 4: U[p[0]] = [p[1], float(p[2]), float(p[3])]
+        if len(p) >= 4: U[p[0]] = [F.get(p[0], p[1]), float(p[2]), float(p[3])]
     Q = json.loads(re.search(r'TB_NOQ = (\{.*?\});', s, re.S).group(1))
     return U, Q
 
