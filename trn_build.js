@@ -298,6 +298,11 @@ function stPlaces(c, posAll, old, reg) {
     const cnt = new Map();
     for (const cc of Object.keys(c)) for (const z of c[cc].s) { while (z.length < 5) z.push(0); z[5] = reg.get(cc + ':' + z[1][0]) || 0; if (z[5]) cnt.set(z[5], (cnt.get(z[5]) || 0) + 1); }
     for (const cc of Object.keys(c)) for (const z of c[cc].s) if (z[5] && cnt.get(z[5]) < 2) z[5] = 0;
+    // Una voce senza posizione (codice fuori dagli elenchi: le stazioni Eurostar dell'archivio britannico, righe «+» del registro) non sa in che
+    // paese sta: lo prende dalle altre voci dello stesso luogo («Paris Nord» dell'archivio britannico sta in Francia, non in Gran Bretagna).
+    const at = new Map(), known = (cc, z) => !posAll || !posAll[cc] || !!posAll[cc].get(z[1][0]);   // un paese non rifatto in questo giro: vale il suo campo di ieri
+    for (const cc of Object.keys(c)) for (const z of c[cc].s) if (z[5] && known(cc, z)) { const m = at.get(z[5]) || at.set(z[5], new Map()).get(z[5]), k = z[4] || cc; m.set(k, (m.get(k) || 0) + 1); }
+    for (const cc of Object.keys(c)) for (const z of c[cc].s) { if (!z[5] || z[4] || known(cc, z)) continue; const m = at.get(z[5]); if (!m) continue; const best = [...m].sort((p, q) => q[1] - p[1])[0][0]; if (best !== cc) z[4] = best; }
     let n = 0; for (const v of cnt.values()) if (v > 1) n++;
     return n;
   }
