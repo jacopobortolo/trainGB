@@ -268,7 +268,10 @@ var FEEDS = {
   si: { urls: ["https://rt.gtfs.derp.si/sources/ijpp/trip_updates"], prefix: "si:" },
   sk: { urls: ["https://jbb.ghsq.de/gtfs/zsr/TripUpdates"], prefix: "", pick: "last" },
   // il feed elenca solo le fermate GIÀ fatte: vale l'ultima (fino al 20.12.2026 la prima: il ritardo alla partenza per tutta la corsa)
-  ro: { urls: ["https://rt.gtfs.baguette.pirnet.si/gtfs-rt/cfr-ro/trip_updates.pb"], num: /-0*(\d+)$/, keep: true, tz: "Europe/Bucharest" },
+  // Romania: SIRI-ET (XML, ~3,5 MB) con ora programmata e prevista a ogni fermata; LineRef = numero del treno, StopPointRef = i codici delle nostre stazioni. Solo CFR
+  // Călători. both: il valore porta il ritardo alla prossima fermata E l'elenco per fermata; maxAge: una copia più vecchia di 20 minuti non vale (il 23.12.2026 il
+  // proxy ha servito per ore la copia delle 15:04 UTC); ttl: una lettura ogni 2 minuti al massimo per sede (il proxy è di volontari).
+  ro: { urls: ["https://rt.triptix.tech/feed/ro-railway-1"], siri: true, num: /^0*(\d+)$/, sid: (x) => x, both: true, maxAge: 20, ttl: 120, keep: true, tz: "Europe/Bucharest" },
   pt: { urls: ["https://rt.gtfs.baguette.pirnet.si/gtfs-rt/cp/trip_updates.pb"], idre: /^(\d+)_/, keep: true, tz: "Europe/Lisbon" },
   // CP: l'id e «numero_data»; il codice del nostro orario e il numero
   dk: { d1: "tt:dk-rt" },
@@ -317,6 +320,49 @@ function feedDays(trips, tz, now) {
   if (hour >= 6 && dated.length >= 10 && dated.every((t) => t.sd < today)) frozen = dated.reduce((m, t) => t.sd > m ? t.sd : m, "");
   return { today, yest, frozen, ok: (sd) => !/^\d{8}$/.test(sd || "") || sd === today || sd === yest };
 }
+function readSiriEt(text, nowSec) {
+  const tag = (x, n) => {
+    const i = x.indexOf("<" + n + ">");
+    if (i < 0) return null;
+    const j = x.indexOf("</" + n + ">", i);
+    return j < 0 ? null : x.slice(i + n.length + 2, j);
+  };
+  const sec = (v) => v ? Math.floor(Date.parse(v.replace(/\[[^\]]*\]\s*$/, "")) / 1e3) : NaN;
+  const ts = sec(tag(text, "ResponseTimestamp")) || 0, best = /* @__PURE__ */ new Map();
+  const J = text.split("<EstimatedVehicleJourney>");
+  for (let n = 1; n < J.length; n++) {
+    const j = J[n], id = (tag(j, "LineRef") || tag(j, "DatedVehicleJourneyRef") || "").trim();
+    if (!id) continue;
+    const sd = (tag(j, "DataFrameRef") || "").replace(/-/g, ""), ci = j.indexOf("<EstimatedCalls>"), headTxt = ci < 0 ? j : j.slice(0, ci);
+    const calls = j.split("<EstimatedCall>"), stops = [];
+    let delay = null, last = null, first = NaN, end = NaN, cx = 0, cn = 0;
+    for (let k = 1; k < calls.length; k++) {
+      const c = calls[k], st = tag(c, "StopPointRef");
+      if (!st) continue;
+      cn++;
+      const arr = k > 1 || !tag(c, "AimedDepartureTime"), a = sec(tag(c, arr ? "AimedArrivalTime" : "AimedDepartureTime")), e = sec(tag(c, arr ? "ExpectedArrivalTime" : "ExpectedDepartureTime"));
+      if (!isFinite(a)) continue;
+      if (!isFinite(first)) first = a;
+      end = isFinite(e) ? e : a;
+      if (/<Cancellation>true/.test(c)) {
+        cx++;
+        continue;
+      }
+      if (!isFinite(e)) continue;
+      const d = e - a;
+      stops.push([st, d]);
+      last = d;
+      if (delay == null && e >= nowSec) delay = d;
+    }
+    if (!isFinite(first)) continue;
+    if (end + 1800 < nowSec) continue;
+    const canc = /<Cancellation>true/.test(headTxt) || cn > 0 && cx === cn;
+    const t = { id, sd, delay: delay != null ? delay : last, canc, stops, rank: first <= nowSec ? 0 : 1, first };
+    const o = best.get(id);
+    if (!o || t.rank < o.rank || t.rank === o.rank && t.first < o.first) best.set(id, t);
+  }
+  return { ts, trips: [...best.values()] };
+}
 async function rtxRt(cc, request, url, env, ctx) {
   const F = FEEDS[cc];
   if (!F) return new Response('{"error":"not_found"}', { status: 404 });
@@ -349,13 +395,17 @@ async function rtxRt(cc, request, url, env, ctx) {
     const M = F.trips ? await hrTrips(env) : null;
     await Promise.all(F.urls.map(async (u) => {
       try {
-        const r = await fetch(u, { headers: UA3, signal: AbortSignal.timeout(8e3), cf: { cacheTtl: 20, cacheEverything: true } });
+        const r = await fetch(u, { headers: UA3, signal: AbortSignal.timeout(8e3), cf: { cacheTtl: F.ttl || 20, cacheEverything: true } });
         if (!r.ok) throw new Error(new URL(u).host + " " + r.status);
         const buf = new Uint8Array(await r.arrayBuffer());
         if (buf.length < 30) return;
-        const x = readTrips(buf, Math.floor(Date.now() / 1e3), F.pick || true);
+        const x = F.siri ? readSiriEt(new TextDecoder().decode(buf), Math.floor(Date.now() / 1e3)) : readTrips(buf, Math.floor(Date.now() / 1e3), F.pick || true);
         ok++;
         if (x.ts > ts) ts = x.ts;
+        if (F.maxAge && Date.now() / 1e3 - x.ts > F.maxAge * 60) {
+          froze = "copia del " + new Date(x.ts * 1e3).toISOString().slice(0, 16) + "Z";
+          return;
+        }
         const day = feedDays(x.trips, F.tz || "Europe/Zurich", Date.now());
         if (day.frozen) {
           froze = day.frozen;
@@ -383,7 +433,7 @@ async function rtxRt(cc, request, url, env, ctx) {
             for (const [id, dl] of t.stops) if (dl >= -3600 && dl <= 8 * 3600) ps.push([F.sid(id), Math.round(dl / 60)]);
             if (ps.length) {
               o[4] = ps;
-              o[0] = null;
+              if (!F.both) o[0] = null;
             }
           }
           if (!(d[k] && (d[k][0] != null || d[k][4]) && o[0] == null && !o[4] && !t.canc)) d[k] = o;
@@ -399,7 +449,7 @@ async function rtxRt(cc, request, url, env, ctx) {
       if (k) return k;
     }
     const body = JSON.stringify(froze ? { ts: Date.now(), feed: ts * 1e3, d, frozen: froze } : { ts: Date.now(), feed: ts * 1e3, d });
-    const res = new Response(body, { headers: { ...head, "Cache-Control": "public, max-age=30" } });
+    const res = new Response(body, { headers: { ...head, "Cache-Control": "public, max-age=" + (F.ttl || 30) } });
     ctx.waitUntil(Promise.all([cache.put(key, res.clone()), cache.put(new Request(url.origin + "/api/" + cc + "/rt?stale=1"), new Response(body, { headers: { ...head, "Cache-Control": "public, max-age=600" } })), F.keep && env && env.DB && Object.keys(d).length ? keepPut(env, cc, body, cache, url.origin) : null]));
     return res;
   } catch (e) {
