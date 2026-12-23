@@ -452,7 +452,7 @@ const xbCell = (p) => Math.round(p[0] / 0.05) + '|' + Math.round(p[1] / 0.05);
 // tra Ostbahnhof e Hauptbahnhof: 85 coppie false su 3308 il 18.12.2026). Stessa regola in sameTrain di js/eu-app.js.
 const xbLab = (n) => String(n == null ? '' : n).split('|').pop().trim();
 const xbIsS = (n) => /^(S ?\d|S-?Bahn)/i.test(xbLab(n));
-const xbIsL = (n) => /^(ICE|ICN|ICL|IC|ECE|EC|EN|NJ|RJX|RJ|TGV|THA|EST|FR|FA|FB|AVE|IR|FLX|ES|D|Eurostar|Railjet|Nightjet|OUIGO|Intercity)\b/i.test(xbLab(n));
+const xbIsL = (n) => /^(ICE|ICN|ICL|IC|ECE|EC|EN|NJ|RJX|RJ|TGV|THA|EST|FR|FA|FB|AVE|IR|FLX|ES|D|WB|Eurostar|Railjet|Nightjet|OUIGO|Intercity|Westbahn)\b/i.test(xbLab(n));   // WB dal 23.12.2026: la Westbahn Vienna–Monaco era appaiata alla S-Bahn di Monaco
 const xbOdd = (a, b) => (xbIsS(a) && xbIsL(b)) || (xbIsL(a) && xbIsS(b));
 // Ricerca in una mappa «cella|minuto» → valore: prima la cella della fermata, poi le otto accanto. La stessa stazione ha coordinate un po' diverse negli
 // elenchi di due paesi e può cadere di là dal bordo della cella di ~5 km (Biasca e Castione negli elenchi svizzero e di Trenord, 20.12.2026): prima quella
@@ -530,12 +530,31 @@ function xbWin(r, pa, r2, pb) {
   for (let i = 4; i + 2 < r.length; i += 3) { const p = pa.get(xbSid(r[i])); if (!p) continue; const gx = Math.round(p[0] / 0.05), gy = Math.round(p[1] / 0.05); let hit = false; for (const t of [r[3] + r[i + 1], r[3] + r[i + 2]]) for (let d = -1; d <= 1 && !hit; d++) for (let ax = -1; ax <= 1 && !hit; ax++) for (let ay = -1; ay <= 1; ay++) if (m.has((gx + ax) + '|' + (gy + ay) + '|' + (Math.floor(t / 60) + d))) { hit = true; break; } if (hit) { if (t0 == null) t0 = i > 4 ? r[3] + r[i - 1] : 0; t1 = r[3] + r[i + 1]; } }   // inizio: la partenza dalla fermata PRIMA (da lì la prossima fermata è già in comune); 0 se è in comune già il capolinea di partenza (una partenza in ritardo resta dentro)
   return t0 == null ? null : [t0, t1];
 }
+/* Stessa STAZIONE nei due orari = due fermate a meno di XB_SAME km (gli elenchi di due paesi hanno coordinate un po' diverse). Dal 23.12.2026 serve a:
+ * (a) VERSO: due treni che passano dalle stesse stazioni in ordine opposto si incrociano, non sono lo stesso treno. Le fermate «in comune» per cella e
+ *     minuto hanno sempre lo stesso ordine nei due treni (sono abbinate sul minuto), quindi il verso si legge dalle stazioni, qualunque sia l'ora:
+ *     S27 Baden→Bad Zurzach e la S Bad Zurzach→Waldshut si incrociano a Koblenz, e nei minuti attorno una è a Döttingen e Klingnau, l'altra a Koblenz
+ *     Dorf, nella stessa cella: quattro «fermate in comune» e 22 coppie false al giorno tra Svizzera e Germania.
+ * (b) treni corti con le stesse stazioni agli stessi minuti, che nei due elenchi cadono in celle diverse (S65 Sciaffusa–Jestetten: quattro fermate in 5 km,
+ *     le celle in comune erano due e vicine): le fermate si ricontano per stazione, e con almeno 4 è lo stesso treno. Solo se la regola delle celle non basta. */
+const XB_SAME = 0.4;
+const xbKm = (a, b) => Math.hypot((a[0] - b[0]) * 111.2, (a[1] - b[1]) * 111.2 * Math.cos(a[0] * Math.PI / 180));
+// coppie di fermate «stessa stazione» [[i, j]] in ordine di i; ogni fermata dell'altro treno una volta sola, la più vicina (a parità la prima)
+function xbSame(ea, eb) {
+  const out = [], used = new Set();
+  for (let i = 0; i < ea.length; i++) { let best = -1, bd = XB_SAME; for (let j = 0; j < eb.length; j++) { if (used.has(j)) continue; const d = xbKm(ea[i][3], eb[j][3]); if (d < bd || (best < 0 && d <= bd)) { bd = d; best = j; } } if (best >= 0) { used.add(best); out.push([i, best]); } }
+  return out;
+}
+// versi opposti: almeno due stazioni in comune e l'altro treno le fa TUTTE in ordine inverso (un giro ad anello o una sola stazione: non si decide)
+function xbReversed(ea, eb) { const s = xbSame(ea, eb); if (s.length < 2) return false; for (let k = 1; k < s.length; k++) if (s[k][1] > s[k - 1][1]) return false; return true; }
+// fermate alla stessa stazione nello stesso minuto ±1 (arrivo o partenza)
+function xbSameMin(ea, eb) { let n = 0; for (const [i, j] of xbSame(ea, eb)) { const a = ea[i], b = eb[j]; if ([a[1], a[2]].some((m) => Math.abs(m - b[1]) <= 1 || Math.abs(m - b[2]) <= 1)) n++; } return n; }
 function matchPairs(rows, pos) {
   const all = [], cells = new Map(), out = new Map();
   for (const cc in rows) for (const r of rows[cc] || []) {
     if (!Array.isArray(r) || r.length < 10) continue;
     const ev = [];
-    for (let i = 4; i + 2 < r.length; i += 3) { const p = pos[cc] && pos[cc].get(xbSid(r[i])); if (p) ev.push([xbCell(p), Math.floor((r[3] + r[i + 1]) / 60), Math.floor((r[3] + r[i + 2]) / 60)]); }
+    for (let i = 4; i + 2 < r.length; i += 3) { const p = pos[cc] && pos[cc].get(xbSid(r[i])); if (p) ev.push([xbCell(p), Math.floor((r[3] + r[i + 1]) / 60), Math.floor((r[3] + r[i + 2]) / 60), p]); }
     if (ev.length < 2) continue;
     all.push({ cc, r, ev });
     for (const e of ev) (cells.get(e[0]) || cells.set(e[0], new Set()).get(e[0])).add(cc);
@@ -550,7 +569,13 @@ function matchPairs(rows, pos) {
       const seen = new Set();
       for (const m of e[1] === e[2] ? [e[1]] : [e[1], e[2]]) for (let d = -1; d <= 1; d++) for (const n of idx.get(e[0] + '|' + (m + d)) || []) if (n > x.n && all[n].cc !== x.cc && !seen.has(n)) { seen.add(n); (hit.get(n) || hit.set(n, []).get(n)).push(e[0]); }
     }
-    for (const [n, cs] of hit) if (far(cs) && cs.length >= 0.5 * Math.min(x.ev.length, all[n].ev.length) && !xbOdd(x.r[2], all[n].r[2])) { put(x, all[n]); put(all[n], x); }
+    for (const [n, cs] of hit) {
+      const y = all[n], need = 0.5 * Math.min(x.ev.length, y.ev.length);
+      if (cs.length < need || xbOdd(x.r[2], y.r[2])) continue;
+      let ok = far(cs);
+      if (!ok && cs.length >= 2) { const m = xbSameMin(x.ev, y.ev); ok = m >= 4 && m >= need; }   // (b)
+      if (ok && !xbReversed(x.ev, y.ev)) { put(x, y); put(y, x); }                                 // (a)
+    }
   }
   return out;
 }
@@ -1014,5 +1039,5 @@ async function main() {
   console.log('caricato:', r.status, await r.text());
   if (!r.ok) throw new Error('caricamento fallito');
 }
-module.exports = { destNames, cutRows, cutAt, OWN_CARRY, noInfo, flatZero, chResolve, chAlias, chAdded, parseReg, keysOf, delayOf, finalOf, joinUk, summarize, summarizeCh, gpsDelay, stationsOf, usable, toHour, exactFi, exactSe, exactOf, exactDay, regOf, noStops, exactUk, ukStops, realRows, perStop, perStopReg, far, matchPairs, winEv, plx, setPlx, plxLoad, dedupeTop, ROWOF, dayData, chRows, chLast, chStops, SRC, xbHold, xbWin, pairNum };
+module.exports = { destNames, cutRows, cutAt, OWN_CARRY, noInfo, flatZero, chResolve, chAlias, chAdded, parseReg, keysOf, delayOf, finalOf, joinUk, summarize, summarizeCh, gpsDelay, stationsOf, usable, toHour, exactFi, exactSe, exactOf, exactDay, regOf, noStops, exactUk, ukStops, realRows, perStop, perStopReg, far, matchPairs, xbSame, xbReversed, xbSameMin, xbIsL, winEv, plx, setPlx, plxLoad, dedupeTop, ROWOF, dayData, chRows, chLast, chStops, SRC, xbHold, xbWin, pairNum };
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
