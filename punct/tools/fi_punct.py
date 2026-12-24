@@ -140,7 +140,7 @@ def stations(src):
             b = r.read(); open(p, 'wb').write(gzip.decompress(b) if r.headers.get('Content-Encoding') == 'gzip' else b)
     out = {}
     for s in json.load(open(p, encoding='utf-8')):
-        nm = s['stationName']
+        nm = s['stationName'].replace('_', ' ')   # i metadati scrivono «Pietari_(Finljandski)», «Moskova_(Leningradski)»: a schermo senza trattino basso
         if nm.endswith(' asema'): nm = nm[:-6]
         out[s['stationShortCode']] = [nm, round(s.get('latitude') or 0, 4), round(s.get('longitude') or 0, 4)]
     return out
