@@ -88,23 +88,24 @@ const UNK = -998, isNum = (v) => v != null && v !== -999 && v !== UNK;
 function trainsDay(cc, rows, reg, pos, bor) {
   const out = [], nod = []; trainsDay.nod = nod;   // nod: treni dell'orario del giorno rimasti senza dato
   if (cc === 'uk') D.joinUk(rows, reg);   // bacheche + istantanea oraria, in ordine di tempo (tools/dl_day.js)
-  for (const r of rows) {   // Svezia: fermate norvegesi della linea di Narvik già tolte da realRows (tools/dl_day.js)
-    if (!Array.isArray(r) || r.length < 10) continue;
+  // la voce di UNA corsa: null = tenuta fuori, { nod } = senza dato, altrimenti la voce dello storico
+  const one = (r) => {   // Svezia: fermate norvegesi della linea di Narvik già tolte da realRows (tools/dl_day.js)
+    if (!Array.isArray(r) || r.length < 10) return null;
     let fin = D.finalOf(cc, r, reg, pos), bdl = null;
     // due archivi per lo stesso treno (dal 20.12.2026, tools/dl_day.js bor.fix): fermata per fermata vale il più informato; senza dato solo i treni tenuti fuori
-    if (fin.d != null && bor && bor.fix) { const x = bor.fix(cc, r); if (x) { if (x.hold || (x.end && x.d == null)) continue; bdl = x.dl.slice(); if (x.end) fin = { d: x.d, c: false }; } }
+    if (fin.d != null && bor && bor.fix) { const x = bor.fix(cc, r); if (x) { if (x.hold || (x.end && x.d == null)) return null; bdl = x.dl.slice(); if (x.end) fin = { d: x.d, c: false }; } }
     // arrivo oltre il confine (D.cutRows, dal 22.12.2026): i ritardi propri alle fermate di casa restano; oltre vale la copia nel paese vicino, altrimenti
     // il treno resta nello storico con l'arrivo sconosciuto (UNK) invece di uscirne
     const cut = !!fin.cut; let ownDl = cut ? D.perStop(cc, r, reg, pos) : null;
     // anche qui vale il confronto tra archivi alle fermate in comune (uno dice 0, l'altro un ritardo → il ritardo): prima per i treni tagliati si saltava
-    if (cut && bor && bor.fix) { const x = bor.fix(cc, r); if (x) { if (x.hold) continue; ownDl = x.dl.slice(); if (x.d != null) { fin = { d: x.d, c: false }; bdl = ownDl; } } }
+    if (cut && bor && bor.fix) { const x = bor.fix(cc, r); if (x) { if (x.hold) return null; ownDl = x.dl.slice(); if (x.d != null) { fin = { d: x.d, c: false }; bdl = ownDl; } } }
     if (fin.d == null && !fin.c && bor) { const b = bor(cc, r); if (b) { fin = { d: b.d, c: false }; bdl = ownDl ? ownDl.map((v, j) => (v != null ? v : b.dl[j])) : b.dl; } }   // treno di confine senza dato: ritardo a ogni fermata dalla copia nel paese vicino (tools/dl_day.js)
     if (fin.d == null && !fin.c && cut && ownDl && ownDl.some((v) => v != null)) { fin = { d: UNK, c: false }; bdl = ownDl; }
     const nodata = fin.d == null && !fin.c;   // nessun dato: non entra (ma la chiave serve alla pulizia: trainsDay.nod)
     const ids = [], tm = [], td = [];
     for (let i = 4; i + 2 < r.length; i += 3) { ids.push(trnSid(r[i])); tm.push(trnHm(cc, (r[3] + (i === 4 ? r[i + 2] : r[i + 1])) * 1000)); td.push(trnHm(cc, (r[3] + r[i + 2]) * 1000)); }
     const o = ids[0], d = ids[ids.length - 1];
-    if (nodata) { nod.push({ k: trnKey(o, tm[0], d), sh: trnShard(cc, o, d) }); continue; }
+    if (nodata) return { nod: { k: trnKey(o, tm[0], d), sh: trnShard(cc, o, d) } };
     let n = String(r[2] || ''); const jn = numOf(cc, r, reg) || (cc === 'de' && bor && bor.num ? bor.num(cc, r, nbNum) : null); if (jn && trnNum(n) !== jn) n += ' ' + jn;   // «RE17 10429»: si cerca per numero
     // all'ultima fermata vale il ritardo all'arrivo (anche i dati comunicati subito dopo l'arrivo, come in dl_day.js): prima l'ultima fermata mostrava
     // l'ultima previsione prima del passaggio (REG 12590 del 23.11: +15 a Roma Termini, arrivo +13)
@@ -115,7 +116,28 @@ function trainsDay(cc, rows, reg, pos, bor) {
       for (let i = 4; i + 2 < f.length; i += 3) { x.ids.push(trnSid(f[i])); x.tm.push(trnHm(cc, (f[3] + (i === 4 ? f[i + 2] : f[i + 1])) * 1000)); x.td.push(trnHm(cc, (f[3] + f[i + 2]) * 1000)); }
       if (dl) x.dl = new Array(r.cut[0]).fill(null).concat(dl, new Array(r.cut[1]).fill(null));
     }
-    out.push(x);
+    return x;
+  };
+  for (const M of D.pzDay(rows, cc)) {
+    if (!M || !M.pz) { const x = one(M); if (x) { if (x.nod) nod.push(x.nod); else out.push(x); } continue; }
+    // Treno a pezzi con lo stesso numero (D.pzRows, dal 24.12.2026): UNA voce, dalla prima partenza all'ultimo arrivo, con i ritardi di ogni pezzo alle sue
+    // fermate. Un pezzo senza dato prende il ritardo all'arrivo del pezzo prima se finisce entro D.PZ_CARRY (90 minuti d'orario) da lì. All'arrivo vale
+    // l'ultimo pezzo; se resta senza dato (o è soppresso) e un altro pezzo ne ha, l'arrivo è sconosciuto (UNK); soppresso solo se lo sono tutti.
+    const P = M.pz.map((p) => p.r), R = P.map(one), ids = [], tm = [], td = [], end = (r) => r[3] + r[r.length - 2];
+    for (let i = 4; i + 2 < M.length; i += 3) { ids.push(trnSid(M[i])); tm.push(trnHm(cc, (M[3] + (i === 4 ? M[i + 2] : M[i + 1])) * 1000)); td.push(trnHm(cc, (M[3] + M[i + 2]) * 1000)); }
+    const o = ids[0], d = ids[ids.length - 1], k = trnKey(o, tm[0], d), sh = trnShard(cc, o, d);
+    if (!R.some((x) => x && !x.nod)) { if (R.some((x) => x && x.nod)) nod.push({ k, sh }); continue; }
+    let dl = [], src = null, lastF = UNK;
+    P.forEach((r, i) => {
+      const n = Math.floor((r.length - 4) / 3), x = R[i]; let a = new Array(n).fill(null), f = UNK;
+      if (x && !x.nod) { if (x.dl) a = x.dl.slice(); f = x.f; src = !x.c && x.f > -900 ? { v: x.f, end: end(r) } : null; }
+      else if (x && x.nod && src && end(r) - src.end <= D.PZ_CARRY) { a = a.fill(src.v); f = src.v; }
+      else src = null;
+      if (!i) dl = a; else { if (dl[dl.length - 1] == null && a[0] != null) dl[dl.length - 1] = a[0]; dl = dl.concat(a.slice(1)); }
+      lastF = f;
+    });
+    const allC = R.every((x) => x && !x.nod && x.c), f = allC ? -999 : lastF === -999 ? UNK : lastF;
+    out.push({ k, sh, n: R[0] && !R[0].nod ? R[0].n : String(P[0][2] || ''), ids, tm, td, f, c: allC, dl: allC ? null : dl });
   }
   return out;
 }

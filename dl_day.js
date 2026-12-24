@@ -37,7 +37,77 @@ function parseReg(text) {
 }
 const dateIn = (ms, tz) => new Date(ms).toLocaleDateString('sv-SE', { timeZone: tz });
 // codici con cui il registro conosce la corsa (le stesse regole dei moduli dati delle pagine: js/<paese>-data.js)
-function keysOf(cc, r) {
+/*PZ*/
+// Treni a pezzi nello STESSO orario (dal 24.12.2026). L'orario ceco, austriaco, danese e croato tiene un treno in più corse dove cambia categoria o gestore
+// («Sp 1590» + «Os 1590» a Rakovník, «S 4700» + «R 4700» a Fehring, il 5163 danese a Varde): ~1300 coppie al giorno. pzRows le riunisce in UNA riga, dalla
+// prima partenza all'ultimo arrivo (codice ed etichetta del primo pezzo, destinazione dell'ultimo); la riga porta i suoi pezzi in «pz» = [{ r: riga del
+// pezzo, i: indice nella riga unita della sua prima fermata }], perché i ritardi si abbinano ancora pezzo per pezzo (ogni pezzo ha il suo codice nei feed).
+// Stessa regola del pianificatore (regola d di js/route.js): stesso numero di almeno 3 cifre, B parte dalla stazione in cui A finisce entro 20 minuti, B
+// non ferma dove A ha già fermato, e nelle tre ore attorno in quella stazione con quel numero c'è una sola corsa che arriva e una sola che parte.
+// Questo blocco è copiato IDENTICO in tools/dl_day.js (storico e statistiche) e nei moduli js/cz-data.js, js/dk-data.js, js/hr-data.js, js/at-data.js
+// (mappe e partenze); lo copia tools/make_country_pages.py e una prova controlla che le copie siano uguali. Si cambia in tools/dl_day.js.
+// PZ_CARRY: un pezzo senza dato proprio prende il ritardo all'arrivo del pezzo prima solo se finisce entro 90 minuti d'orario da quell'arrivo (come un
+// treno uscito dal feed: oltre, il valore è vecchio e il pezzo resta senza dato).
+const PZ_CC = { cz: 1, at: 1, dk: 1, hr: 1 }, PZ_LIM = 1200, PZ_DAY = 10800, PZ_CARRY = 5400;
+const pzSid = (v) => { const s = String(v), h = s.indexOf('#'); return h < 0 ? s : s.slice(0, h); };
+const pzNum = (lab) => { const m = /(\d+)\D*$/.exec(String(lab == null ? '' : lab).replace(/^[^|]*\|/, '').replace(/\([^)]*\)/g, ' ')); return m && m[1].length >= 3 && m[1].length <= 6 ? +m[1] : null; };   // l'ultimo gruppo di cifre, per intero
+function pzRows(rows, cc) {
+  if (!PZ_CC[cc] || !rows || rows.length < 2) return rows;
+  const by = new Map(), it = new Map();
+  for (const r of rows) {
+    if (!Array.isArray(r) || r.length < 10 || r.pz) continue;
+    const nu = pzNum(r[2]); if (nu == null) continue;
+    const o = { r, n0: pzSid(r[4]), d0: r[3] + r[6], n1: pzSid(r[r.length - 3]), a1: r[3] + r[r.length - 2] }; it.set(r, o);
+    const g = by.get(nu); if (g) g.push(o); else by.set(nu, [o]);
+  }
+  const next = new Map(), prev = new Map();
+  for (const g of by.values()) {
+    if (g.length < 2) continue;
+    for (const A of g) {
+      const LB = g.filter((B) => B !== A && B.n0 === A.n1 && Math.abs(B.d0 - A.a1) <= PZ_DAY); if (LB.length !== 1) continue;
+      const B = LB[0], gap = B.d0 - A.a1; if (gap < 0 || gap > PZ_LIM) continue;
+      const LA = g.filter((X) => X !== B && X.n1 === B.n0 && Math.abs(X.a1 - A.a1) <= PZ_DAY); if (LA.length !== 1 || LA[0] !== A) continue;
+      const SA = new Set(); for (let k = 4; k + 2 < A.r.length; k += 3) SA.add(pzSid(A.r[k]));
+      let back = false; for (let k = 7; k + 2 < B.r.length; k += 3) if (SA.has(pzSid(B.r[k]))) { back = true; break; }
+      if (!back && !next.has(A) && !prev.has(B)) { next.set(A, B); prev.set(B, A); }
+    }
+  }
+  if (!next.size) return rows;
+  const out = [];
+  for (const r of rows) {
+    const o = it.get(r); if (!o || (!next.has(o) && !prev.has(o))) { out.push(r); continue; }
+    if (prev.has(o)) continue;   // non è il primo pezzo: esce insieme al primo
+    const M = r.slice(), pz = [{ r, i: 4 }]; let cur = o, n = 0;
+    while (next.has(cur) && n++ < 8) {
+      const B = next.get(cur), b = B.r, off = b[3] - r[3];
+      pz.push({ r: b, i: M.length - 3 }); M[M.length - 1] = off + b[6];   // la stazione di giunzione: arrivo del pezzo prima, partenza del pezzo dopo
+      for (let k = 7; k + 2 < b.length; k += 3) M.push(b[k], b[k + 1] + off, b[k + 2] + off);
+      M[1] = b[1]; cur = B;
+    }
+    M.pz = pz; out.push(M);
+  }
+  return out;
+}
+/*/PZ*/
+// Riepilogo e storico: i pezzi si uniscono solo per i giorni dal 24.12.2026. Un giorno di prima rifatto (--redo) deve restare con le chiavi dei pezzi che ha
+// già nello storico, altrimenti lo stesso giorno starebbe due volte (sotto le chiavi dei pezzi e sotto quella del treno intero). dayData dice il giorno.
+const PZ_FROM = process.env.PZ_FROM || '20261224'; let PZ_NOW = '99999999';
+const pzOn = (day) => { PZ_NOW = String(day || '99999999'); };
+const pzDay = (rows, cc) => (PZ_NOW >= PZ_FROM ? pzRows(rows, cc) : rows);
+// Fetta di prima (dal 24.12.2026, per tutti i paesi tranne la Svizzera, che ha chResolve). Se l'orario di un giorno viene rifatto a giornata iniziata da
+// un file con altri codici delle corse, il registro di quel giorno ha i codici di prima e i treni restano senza dato (Danimarca, 23.12.2026: fetta rifatta
+// la sera, Rejseplanen aveva rinumerato le corse: 26 % dei treni col ritardo invece del 97 %). La fetta di prima sta in «<paese>-<giorno>o» (worker/live.js,
+// ?keep=1): ogni sua corsa che la fetta di oggi non ha con quel codice lo dà alla corsa di oggi con la stessa firma (prima fermata, partenza, ultima
+// fermata, arrivo; una firma che oggi hanno due corse non vale). keysOf lo cerca nel registro dopo le chiavi di oggi (r.alt).
+function aliasOld(rows, old) {
+  const sig = (r) => pzSid(r[4]) + '|' + (r[3] + r[6]) + '|' + pzSid(r[r.length - 3]) + '|' + (r[3] + r[r.length - 2]);
+  const have = new Set(), by = new Map(); let n = 0;
+  for (const r of rows || []) { if (!Array.isArray(r) || r.length < 10) continue; have.add(String(r[0])); const g = sig(r); by.set(g, by.has(g) ? null : r); }
+  for (const o of old || []) { if (!Array.isArray(o) || o.length < 10 || have.has(String(o[0]))) continue; const r = by.get(sig(o)); if (r && !(r.alt || []).includes(String(o[0]))) { (r.alt = r.alt || []).push(String(o[0])); n++; } }
+  return n;
+}
+function keysOf(cc, r) { const k = keysOwn(cc, r); return r.alt ? k.concat(r.alt) : k; }
+function keysOwn(cc, r) {
   const code = String(r[0]), dep0 = r[3] + r[6], k = [];
   if (cc === 'be') k.push('be:o:' + r[4] + '|' + r[r.length - 3] + '|' + dep0);
   if (cc === 'fi' || cc === 'se') { k.push(code.slice(3) + '|' + dateIn(dep0 * 1000, TZ[cc])); return k; }
@@ -739,14 +809,18 @@ function chStops(r, last) {
 }
 const XB_NO = { uk: 1, ie: 1 };   // fuori dal prestito: nessun confine con una copia. La Svizzera entra solo come fonte (chi la riceve è il paese vicino)
 async function dayData(ccs, day, dir, noreg) {
-  const S = {};
+  const S = {}; pzOn(day);
   if (ccs.includes('pl') && !PLX.size) try { await plxLoad(); } catch (e) { console.log('ATTENZIONE: elenco delle fermate estere polacche non letto (' + e.message + '): vale solo la regola della Lituania'); }
   for (const cc of ccs) {
     const s = S[cc] = {};
     try {
       s.tt = dir ? JSON.parse(fs.readFileSync(path.join(dir, 'tt-' + cc + '.json'), 'utf8')) : await (await get(SITE + '/api/live/tt/' + (cc === 'ch' ? day + '?c=2' : cc + '-' + day + '?v=1'))).json();
       s.text = noreg ? '' : dir ? fs.readFileSync(path.join(dir, 'reg-' + cc + '.txt'), 'utf8') : await (await get(SITE + '/api/social/dl/' + cc + '/day/' + day + '?to=' + toHour(day), true)).text();
-      if (cc !== 'ch') { s.rows = realRows(cc, s.tt.t); s.reg = await regOf(cc, s.text, day, dir); noInfo(cc, s.rows, s.reg); try { s.pos = await stationsOf(cc); } catch (e) { s.pos = null; } s.flat = flatZero(cc, s.rows, s.reg, s.pos, await outl()); if (s.flat) console.log(cc, 'zero fisso dopo il confine: tolto a', s.flat, 'treni'); s.cut = cutRows(cc, s.rows, s.pos, await outl()); }
+      if (cc !== 'ch') {
+        s.rows = realRows(cc, s.tt.t);
+        // fetta di prima, se l'orario del giorno è stato rifatto a giornata iniziata (aliasOld)
+        try { let old = null; if (dir) { const f = path.join(dir, 'tt-' + cc + '-old.json'); if (fs.existsSync(f)) old = JSON.parse(fs.readFileSync(f, 'utf8')); } else { const r3 = await fetch(SITE + '/api/live/tt/' + cc + '-' + day + 'o?v=1', { headers: { 'User-Agent': 'railpulse-dl-day' } }); if (r3.ok) old = await r3.json(); } if (old && old.t) console.log(cc, 'fetta di prima: corse ritrovate col codice di prima', aliasOld(s.rows, realRows(cc, old.t)), 'su', old.t.length); } catch (e) { /* senza: restano i codici di oggi */ }
+        s.reg = await regOf(cc, s.text, day, dir); noInfo(cc, s.rows, s.reg); try { s.pos = await stationsOf(cc); } catch (e) { s.pos = null; } s.flat = flatZero(cc, s.rows, s.reg, s.pos, await outl()); if (s.flat) console.log(cc, 'zero fisso dopo il confine: tolto a', s.flat, 'treni'); s.cut = cutRows(cc, s.rows, s.pos, await outl()); }
       else {
         // orario del giorno dopo: serve a ritrovare i treni quando il feed cambia versione dell'orario a metà giornata (chAlias)
         if (!dir) try { const nd = new Date(Date.UTC(+day.slice(0, 4), +day.slice(4, 6) - 1, +day.slice(6, 8)) + 86400000).toISOString().slice(0, 10).replace(/-/g, ''); const r2 = await get(SITE + '/api/live/tt/' + nd + '?c=2'); s.tt.next = await r2.json(); } catch (e) { /* senza: resta l'abbinamento per id */ }
@@ -891,21 +965,30 @@ function joinUk(rows, reg) {
   return reg;
 }
 function summarize(cc, rows, reg, pos, bor) {
-  const s = [rows.length, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], top = []; let nx = 0, nb = 0, nc = 0, nf = 0, ncut = 0, ncb = 0;
+  const top = []; let nx = 0, nb = 0, nc = 0, nf = 0, ncut = 0, ncb = 0, npz = 0, npc = 0;
   if (cc === 'uk') joinUk(rows, reg);
-  for (const r of rows) {
-    if (!Array.isArray(r) || r.length < 10) continue;
+  // l'arrivo di UNA corsa: null = tenuta fuori (due archivi che dissentono), altrimenti { d: minuti | null, c: soppressa }
+  const one = (r) => {
     let f = finalOf(cc, r, reg, pos); if (f.x === 1) nx++;
-    if (f.d != null && bor && bor.fix) { const x = bor.fix(cc, r); if (x) { if (x.hold || (x.end && x.d == null)) { nc++; continue; } if (x.end) { nf++; f = { d: x.d, c: false, seen: true, x: 4 }; } } }   // due archivi per lo stesso treno: fermata per fermata vale il più informato (dayData, bor.fix); senza dato solo i casi tenuti fuori
+    if (f.d != null && bor && bor.fix) { const x = bor.fix(cc, r); if (x) { if (x.hold || (x.end && x.d == null)) { nc++; return null; } if (x.end) { nf++; f = { d: x.d, c: false, seen: true, x: 4 }; } } }   // due archivi per lo stesso treno: fermata per fermata vale il più informato (dayData, bor.fix); senza dato solo i casi tenuti fuori
     const wasCut = !!f.cut; if (wasCut) ncut++;   // arrivo oltre il confine: il valore proprio non vale (cutRows)
     if (f.d == null && !f.c && bor) { const b = bor(cc, r); if (b) { f = { d: b.d, c: false, seen: true, x: 3 }; nb++; if (wasCut) ncb++; } }   // treno di confine senza dato: dal paese vicino
-    if (f.c) { s[2]++; continue; }
-    if (f.d == null) continue;
+    return f;
+  };
+  // Un treno a pezzi con lo stesso numero conta UNA volta (pzRows, dal 24.12.2026): vale l'arrivo dell'ultimo pezzo; soppresso solo se lo sono tutti.
+  // Ultimo pezzo senza dato: vale l'arrivo del pezzo prima se l'ultimo finisce entro PZ_CARRY (90 minuti d'orario) da lì; altrimenti il treno è senza dato.
+  const list = pzDay(rows, cc), s = [list.length, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  for (const M of list) {
+    if (!Array.isArray(M) || M.length < 10) continue;
+    const P = M.pz ? M.pz.map((p) => p.r) : [M], F = P.map(one), end = (r) => r[3] + r[r.length - 2]; let f = F[F.length - 1]; npz += P.length - 1;
+    if (F.every((x) => x && x.c)) { s[2]++; continue; }
+    if (f && !f.c && f.d == null) for (let i = F.length - 2; i >= 0; i--) { const g = F[i]; if (!g || g.c) break; if (g.d == null) continue; if (end(P[P.length - 1]) - end(P[i]) <= PZ_CARRY) { f = { d: g.d, c: false }; npc++; } break; }
+    if (!f || f.c || f.d == null) continue;
     const n0 = top.length;
-    add(s, top, f.d, [cc, String(r[2] || '').replace(/^[^|]*\|/, ''), String(r[1] || '')], keyOf(cc, r));
-    if (top.length > n0) ROWOF.set(top[n0], r);
+    add(s, top, f.d, [cc, String(P[0][2] || '').replace(/^[^|]*\|/, ''), String(M[1] || '')], keyOf(cc, M));
+    if (top.length > n0) ROWOF.set(top[n0], P[P.length - 1]);
   }
-  return { s, top, nx, nb, nc, nf, ncut, ncb };
+  return { s, top, nx, nb, nc, nf, ncut, ncb, npz, npc };
 }
 // Svizzera: orario del giorno (/api/live/tt/<giorno>?c=2: trips [linea, categoria, destinazione, trip_id, fermate]) e registro degli arrivi
 //  (righe JSON ["trip_id|AAAAMMGG", ora del feed, soppressa, [[stop_sequence, ritardo di arrivo in s], …]]): ritardo = quello dell'ultima fermata nell'ultimo stato
@@ -1014,7 +1097,7 @@ async function main() {
       if (!usable(x.s)) { console.log(cc, 'escluso: solo', x.s[1] + x.s[2], 'treni con un dato su', x.s[0]); continue; }
       res[cc] = x.s; top.push(...x.top);
       const pc = (n) => (x.s[1] ? Math.round((100 * n) / x.s[1]) : 0) + '%';
-      console.log(cc, 'corse', x.s[0], 'con ritardo', x.s[1], 'soppresse', x.s[2], 'in orario', pc(x.s[3]), '2-5', pc(x.s[4]), '>5', pc(x.s[5]), 'minuti', x.s[10], SRC[cc] ? '| orario reale dalla fonte ' + (x.nx || 0) + ', altri ' + (x.s[1] + x.s[2] - (x.nx || 0)) : '', x.ncut ? '| arrivo oltre il confine ' + x.ncut + ' (dalla copia ' + (x.ncb || 0) + ')' : '', x.nb ? '| dal paese vicino ' + x.nb : '');
+      console.log(cc, 'corse', x.s[0], 'con ritardo', x.s[1], 'soppresse', x.s[2], 'in orario', pc(x.s[3]), '2-5', pc(x.s[4]), '>5', pc(x.s[5]), 'minuti', x.s[10], SRC[cc] ? '| orario reale dalla fonte ' + (x.nx || 0) + ', altri ' + (x.s[1] + x.s[2] - (x.nx || 0)) : '', x.ncut ? '| arrivo oltre il confine ' + x.ncut + ' (dalla copia ' + (x.ncb || 0) + ')' : '', x.nb ? '| dal paese vicino ' + x.nb : '', x.npz ? '| pezzi uniti ' + x.npz + (x.npc ? ' (arrivo dal pezzo prima ' + x.npc + ')' : '') : '');
     } catch (e) { console.log(cc, 'saltato:', e.message); }
   }
   top.sort((a, b) => b[3] - a[3]);
@@ -1039,5 +1122,5 @@ async function main() {
   console.log('caricato:', r.status, await r.text());
   if (!r.ok) throw new Error('caricamento fallito');
 }
-module.exports = { destNames, cutRows, cutAt, OWN_CARRY, noInfo, flatZero, chResolve, chAlias, chAdded, parseReg, keysOf, delayOf, finalOf, joinUk, summarize, summarizeCh, gpsDelay, stationsOf, usable, toHour, exactFi, exactSe, exactOf, exactDay, regOf, noStops, exactUk, ukStops, realRows, perStop, perStopReg, far, matchPairs, xbSame, xbReversed, xbSameMin, xbIsL, winEv, plx, setPlx, plxLoad, dedupeTop, ROWOF, dayData, chRows, chLast, chStops, SRC, xbHold, xbWin, pairNum };
+module.exports = { pzRows, pzNum, pzDay, pzOn, PZ_CARRY, aliasOld, destNames, cutRows, cutAt, OWN_CARRY, noInfo, flatZero, chResolve, chAlias, chAdded, parseReg, keysOf, delayOf, finalOf, joinUk, summarize, summarizeCh, gpsDelay, stationsOf, usable, toHour, exactFi, exactSe, exactOf, exactDay, regOf, noStops, exactUk, ukStops, realRows, perStop, perStopReg, far, matchPairs, xbSame, xbReversed, xbSameMin, xbIsL, winEv, plx, setPlx, plxLoad, dedupeTop, ROWOF, dayData, chRows, chLast, chStops, SRC, xbHold, xbWin, pairNum };
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
