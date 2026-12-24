@@ -127,6 +127,9 @@ function keysOwn(cc, r) {
   }
   k.push(code);
   if (cc === 'at') k.push('#' + code.split(':').pop());   // Scotty: sigla e numero del treno («#REX2679», worker/at.js)
+  // Spagna, regionali catalani: la corsa Renfe («1500112026-12-23») senza dato prende quello della corsa di Rodalies con lo stesso numero, che
+  // dal 24.12.2026 non sta più nell'orario (doppione: tools/tt_dups.py); regOf la mette nel registro anche come «n5:<numero>»
+  if (cc === 'es') { const n5 = /^(\d{5})\d\d{4}-\d\d-\d\d$/.exec(code); if (n5) k.push('n5:' + n5[1]); }
   if (cc === 'ro') { const n = (String(r[2]).match(/(\d+)\s*$/) || [])[1]; if (n) k.push('n:' + n.replace(/^0+/, '')); }
   if (cc === 'fr') { const n = code.startsWith('idf:') ? code.slice(4) : (/^OCE[A-Z]*?(\d+)/.exec(code) || [])[1]; /* anche OCESA/OCEEA/OCELO (TER, dal 25.11.2026) */ if (n) { k.unshift('s:' + n + '@' + Math.floor(dep0 / 60)); /* il SIRI per primo (dal 20.12.2026): il GTFS-Realtime si ferma a metà corsa */ k.push('n:' + n + '|' + dateIn(dep0 * 1000, 'Europe/Paris').replace(/-/g, '')); } }
   return k;
@@ -305,6 +308,10 @@ function ukStops(r, reg) {
 // registro + fonte diretta dove c'è: reg.exact (se la fonte non risponde resta il solo registro, e lo si scrive nel log)
 async function regOf(cc, text, day, dir) {
   const reg = parseReg(text);
+  if (cc === 'es') {   // corse di Cercanías e Rodalies («5157J15062R17») anche per numero del treno: vedi keysOwn
+    const by = new Map(); for (const [k, ev] of reg) { const m = /^\d{4}[A-Z](\d{5})[A-Z]/.exec(k); if (m) (by.get(m[1]) || by.set(m[1], []).get(m[1])).push(ev); }
+    for (const [n, L] of by) if (!reg.has('n5:' + n)) reg.set('n5:' + n, L.length === 1 ? L[0] : [].concat(...L).sort((a, b) => a[0] - b[0]));
+  }
   if (cc === 'no') { try { reg.noq = await noqOf(); } catch (e) { console.log('no: tabella dei marciapiedi non letta (' + e.message + ')'); } return reg; }
   if (cc === 'uk') {
     try {
