@@ -49,7 +49,7 @@ def fetch(now):
         f = requests.get(urls[0], timeout=240)
         if f.status_code == 200 and len(f.content) > 100000:
             return f.content, int(t.replace(minute=0, second=0, microsecond=0).timestamp())
-        print('file', t.strftime('%H'), f.status_code)
+        print('file', t.strftime('%H'), f.status_code, len(f.content), 'byte')   # con 200: istantanea pubblicata ma sotto i 100 kB (giorni quasi senza treni), scartata
         SEEN.append(f.status_code if f.status_code != 200 else 0)
     return None, 0
 

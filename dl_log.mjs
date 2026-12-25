@@ -1601,10 +1601,15 @@ function ukBoardDelays(rows, now) {
   }
   return out;
 }
+var UK_FRESH = 45;
+function ukBoardsOf(rows, now) {
+  const d = ukBoardDelays(rows, now);
+  if (Object.keys(d).length) return d;
+  return (rows || []).filter((r) => r && r.body && now - r.ts <= 10 * 6e4).length >= UK_FRESH ? {} : null;
+}
 async function ukBoards(env) {
   const rs = await env.DB.prepare("SELECT ts, body FROM live WHERE k LIKE 'uk:h:%'").all().catch(() => null);
-  const d = ukBoardDelays(rs && rs.results, Date.now());
-  return Object.keys(d).length ? d : null;
+  return ukBoardsOf(rs && rs.results, Date.now());
 }
 var HEART = /* @__PURE__ */ new Set(["nl"]);
 var HEART_MS = 6 * 36e5;
@@ -1720,6 +1725,7 @@ async function current(cc, env, ctx) {
     if (cc !== "uk") return old ? null : JSON.parse(row.body).d || {};
     const d2 = old ? {} : JSON.parse(row.body).d || {}, b = await ukBoards(env);
     if (old && !b) return null;
+    if (old && !Object.keys(b).length) return { d: {}, merge: false, idle: true };
     return Object.assign(d2, b || {});
   }
   const url = new URL(ORIGIN + "/api/" + cc + "/rt?p=1");
@@ -1750,6 +1756,7 @@ async function one(cc, env, ctx, now, st) {
       prev = {};
     }
     let cur = {};
+    const idle = !!d.idle;
     if (d.merge) {
       cur = Object.assign({}, prev);
       for (const k in d.d) {
@@ -1762,7 +1769,7 @@ async function one(cc, env, ctx, now, st) {
     }
     const n = Object.keys(cur).length;
     const pn = Object.keys(prev).length;
-    if (pn > 50 && n < pn / 2) {
+    if (!idle && pn > 50 && n < pn / 2) {
       st[cc] = [now, n, 0, Date.now() - t0, "monco " + n + "/" + pn];
       return;
     }
