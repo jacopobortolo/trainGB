@@ -26,8 +26,15 @@ WIN = int(os.environ.get('DB_WINDOW', 60))          # finestra in minuti da ades
 RATE = float(os.environ.get('DB_RATE', 8))          # richieste al secondo (il piano Free ne ammette 10)
 
 
+def tt_v(now=None):
+    """Numero «v» per leggere l'orario: cambia ogni 10 minuti e torna uguale solo dopo 7 giorni. Il sito tiene le fette in cache 6 ore per indirizzo e per centro dati:
+    con un «v» fisso il lavoro leggeva l'orario di prima fino a 6 ore dopo il giro notturno. Il 26.12.2026 gtfs.de ha rinumerato tutte le corse: per due ore i ritardi sono
+    stati caricati con i codici vecchi e la mappa tedesca è rimasta senza dato (4 % dei treni)."""
+    return int((time.time() if now is None else now) // 600) % 1000
+
+
 def rows_of(day):
-    r = requests.get('%s/api/live/tt/de-%s?v=2' % (SITE, day), timeout=120, headers=UA)
+    r = requests.get('%s/api/live/tt/de-%s?v=%d' % (SITE, day, tt_v()), timeout=120, headers=UA)
     return r.json().get('t', []) if r.status_code == 200 else []
 
 
@@ -263,6 +270,8 @@ def main():
     ids = {r[0] for r in rows}
     d, feed_ts, n = from_gtfs_de(ids, days)
     known = sum(1 for v in d.values() if v[0] is not None)
+    if n >= 2000 and len(d) < n * 0.08:   # di solito il 28-36 % delle voci del feed è un nostro treno; il 26.12.2026, con i codici cambiati, l'1,5 %
+        print('ATTENZIONE: gtfs.de abbina solo', len(d), 'voci su', n, '- i codici delle corse del feed non sono quelli del nostro orario (orario da rifare?)', flush=True)
     key = os.environ.get('SOCIAL_CRON_KEY')
 
     def upload(d, label):
