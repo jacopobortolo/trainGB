@@ -8,7 +8,7 @@ attribuzione obbligatoria «BusOne (https://busone.app) e fonte originale»; rit
 («Italo 8111» → «itx:8111», lo stesso codice di tools/it_netex.py); ritardo della prossima fermata.
 Esito: PUT /api/live/tt/it-rt (SOCIAL_CRON_KEY) con {ts, d: {«it:<numero>»: [ritardo in minuti | null, null, null, 'R']}}.
 Variabili: SOCIAL_CRON_KEY, SITE (predefinito https://railpulse.ch), SIRI_FILE (prova in locale: file XML invece del download). Serve: pip install requests"""
-import datetime as dt, gzip, json, os, re, sys, unicodedata
+import datetime as dt, gzip, json, os, re, sys, time, unicodedata
 import xml.etree.ElementTree as ET
 from zoneinfo import ZoneInfo
 import requests
@@ -26,7 +26,7 @@ def norm(s):
 
 
 def rows_of(day):
-    r = requests.get('%s/api/live/tt/it-%s?v=3' % (SITE, day), timeout=120, headers=UA)
+    r = requests.get('%s/api/live/tt/it-%s?v=%d' % (SITE, day, int(time.time() // 600) % 1000), timeout=120, headers=UA)   # v che cambia ogni 10 minuti: con un v fisso la cache del sito dava l'orario di prima fino a 6 ore (Germania, 26.12.2026)
     return r.json().get('t', []) if r.status_code == 200 else []
 
 

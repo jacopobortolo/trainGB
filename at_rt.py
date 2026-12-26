@@ -152,7 +152,7 @@ def main():
     rows = []
     for d in days:
         try:
-            rows += requests.get('%s/api/live/tt/at-%s?v=1' % (SITE, d), timeout=60, headers=UA).json().get('t', [])
+            rows += requests.get('%s/api/live/tt/at-%s?v=%d' % (SITE, d, int(time.time() // 600) % 1000), timeout=60, headers=UA).json().get('t', [])
         except Exception as e:
             print('orario', d, 'errore', e)
     feed, ts = {}, 0

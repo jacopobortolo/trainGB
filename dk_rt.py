@@ -5,7 +5,7 @@ Abbinamento con il nostro orario (tt:dk-<giorno>, etichetta «Operatore|linea nu
 se il minuto non coincide (treni che partono dall'estero) e il numero e unico tra i treni attorno ad adesso, vale il numero.
 Ritardo = prima fermata con un'ora prevista (Expected - Aimed). Esito: PUT /api/live/tt/dk-rt con {ts, d: {«dk:<trip_id>»: [ritardo in minuti | null, null, null, 'R' | 'C']}}.
 Variabili: SOCIAL_CRON_KEY, SITE, SIRI_FILE e ROWS_DIR (prove in locale). Serve: pip install requests"""
-import datetime as dt, glob, gzip, json, os, re
+import datetime as dt, glob, gzip, json, os, re, time
 import xml.etree.ElementTree as ET
 from zoneinfo import ZoneInfo
 import requests
@@ -20,7 +20,7 @@ def rows_of(day):
     if os.environ.get('ROWS_DIR'):
         f = glob.glob(os.path.join(os.environ['ROWS_DIR'], 'dk-%s.json.gz' % day))
         return json.loads(gzip.open(f[0]).read())['t'] if f else []
-    r = requests.get('%s/api/live/tt/dk-%s?v=1' % (SITE, day), timeout=120, headers=UA)
+    r = requests.get('%s/api/live/tt/dk-%s?v=%d' % (SITE, day, int(time.time() // 600) % 1000), timeout=120, headers=UA)   # v che cambia ogni 10 minuti: con un v fisso la cache del sito dava l'orario di prima fino a 6 ore (Germania, 26.12.2026)
     return r.json().get('t', []) if r.status_code == 200 else []
 
 
