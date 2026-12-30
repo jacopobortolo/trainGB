@@ -940,6 +940,11 @@ async function wkdRt() {
     return {};
   }
 }
+var PL_OLD_S = 1200;
+function plBody(ts, d, wkd, nowMs) {
+  const old = !!ts && nowMs / 1e3 - ts > PL_OLD_S, out = Object.assign({}, old ? {} : d, wkd || {});
+  return old ? { ts: nowMs, feed: ts * 1e3, d: out, frozen: 1 } : { ts: nowMs, feed: ts * 1e3, d: out };
+}
 async function plRt(request, url, env, ctx) {
   const cache = caches.default, key = new Request(url.origin + "/api/pl/rt?v=1");
   const hit = await cache.match(key);
@@ -951,8 +956,7 @@ async function plRt(request, url, env, ctx) {
     const r = await fetch(URL_TU3, { headers: UA6, signal: AbortSignal.timeout(1e4), cf: { cacheTtl: 30, cacheEverything: true } });
     if (!r.ok) throw new Error("mkuran " + r.status);
     const { ts, d } = readPl(new Uint8Array(await r.arrayBuffer()), Math.floor(Date.now() / 1e3));
-    Object.assign(d, await wk);
-    const body = JSON.stringify({ ts: Date.now(), feed: ts * 1e3, d });
+    const body = JSON.stringify(plBody(ts, d, await wk, Date.now()));
     const res = new Response(body, { headers: { ...head, "Cache-Control": "public, max-age=60" } });
     ctx.waitUntil(Promise.all([cache.put(key, res.clone()), cache.put(new Request(url.origin + "/api/pl/rt?stale=1"), new Response(body, { headers: { ...head, "Cache-Control": "public, max-age=900" } }))]));
     return res;
@@ -1738,6 +1742,7 @@ async function current(cc, env, ctx) {
     const x = j.s[k];
     d["s:" + k] = Array.isArray(x) && x.length === 2 ? [x[0], null, null, x[1]] : x;
   }
+  if (cc === "pl" && j.frozen) return { d, merge: false, idle: true };
   return d;
 }
 async function one(cc, env, ctx, now, st) {
