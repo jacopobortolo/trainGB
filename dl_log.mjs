@@ -548,6 +548,8 @@ function fgcUpdates(buf) {
   });
   return out;
 }
+var PRED_OLD_S = 1800;
+var predOk = (tm, nowS) => tm >= nowS - PRED_OLD_S;
 async function getFeed(name) {
   const r = await fetch(BASE + name + ".json", { headers: UA4, signal: AbortSignal.timeout(6e3), cf: { cacheTtl: 20, cacheEverything: true } });
   if (!r.ok) throw new Error(name + " " + r.status);
@@ -581,7 +583,7 @@ async function esRt(request, url, env, ctx) {
           if (x >= -3600 && x <= 8 * 3600) o[0] = Math.round(x / 60);
         } else {
           const tm = su.arrival && su.arrival.time != null ? +su.arrival.time : su.departure && su.departure.time != null ? +su.departure.time : null;
-          if (tm && isFinite(tm) && su.stopId != null) o[4] = [String(su.stopId), tm];
+          if (tm && isFinite(tm) && su.stopId != null && predOk(tm, Date.now() / 1e3)) o[4] = [String(su.stopId), tm];
         }
       }
     }
