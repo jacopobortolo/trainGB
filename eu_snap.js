@@ -118,7 +118,7 @@ function late(full, min) {
   for (const cc of Object.keys(full.c)) {
     const c = full.c[cc], o = {};
     for (const t of c.t || []) {
-      const st = t[8], base = t[7]; if ((t[5] & 3) || !Array.isArray(st) || st.length < 6) continue;
+      const st = t[8], base = t[7]; if ((t[5] & 7) || !Array.isArray(st) || st.length < 6) continue;   /* 4 = ritardo stimato dalla posizione: nessun avviso su una stima */
       if (base + st[1] > now + 3600) continue;
       let q = st.length - 3; for (let i = 0; i < st.length; i += 3) if (base + st[i + 1] + st[i + 2] >= now) { q = i; break; }
       const m = Math.round(st[q + 2] / 60); if (!(m >= (min || 5)) || m > 600) continue;

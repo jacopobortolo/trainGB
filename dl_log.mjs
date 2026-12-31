@@ -472,6 +472,71 @@ async function rtxRt(cc, request, url, env, ctx) {
   }
 }
 
+// worker/es-gps.js
+var GPS_MAX_MIN = 90;
+var GPS_MIN_MIN = -20;
+var GPS_ZERO_MIN = 2;
+var GPS_NEAR_KM = 0.5;
+var GPS_AROUND = 2;
+var km = (a, b) => {
+  const kx = Math.cos((a[0] + b[0]) / 2 * Math.PI / 180) * 111.32;
+  return Math.hypot((a[1] - b[1]) * kx, (a[0] - b[0]) * 110.57);
+};
+function esGpsDelay(row, pos, v, nowS) {
+  if (!row || !pos || !v || !(v.lat > 20) || !isFinite(v.lon)) return null;
+  const base = row[3], n = (row.length - 4) / 3, P = [v.lat, v.lon];
+  if (n < 2) return null;
+  const id = (i) => String(row[4 + i * 3]), arr = (i) => base + row[4 + i * 3 + 1], dep = (i) => base + row[4 + i * 3 + 2];
+  let k = -1;
+  if (v.stop != null) {
+    for (let i = 0; i < n; i++) if (id(i) === String(v.stop)) {
+      k = i;
+      break;
+    }
+  }
+  const lo = k < 0 ? 0 : Math.max(0, k - 1 - GPS_AROUND), hi = k < 0 ? n - 2 : Math.min(n - 2, k + GPS_AROUND);
+  let best = null;
+  for (let i = lo; i <= hi; i++) {
+    const a = pos.get(id(i)), b = pos.get(id(i + 1));
+    if (!a || !b) continue;
+    const da = km(a, P), db = km(P, b), L = km(a, b), exc = da + db - L;
+    if (!best || exc < best.exc) best = { i, exc, L, da, db };
+  }
+  if (!best || best.exc > 3 + 0.05 * best.L) return null;
+  const at = best.da <= GPS_NEAR_KM ? best.i : best.db <= GPS_NEAR_KM ? best.i + 1 : -1;
+  let sec;
+  if (at >= 0) {
+    if (at === n - 1) return null;
+    sec = nowS > dep(at) ? nowS - dep(at) : 0;
+  } else sec = nowS - (dep(best.i) + best.da / (best.da + best.db) * (arr(best.i + 1) - dep(best.i)));
+  const m = Math.round(sec / 60);
+  return m < GPS_MIN_MIN || m > GPS_MAX_MIN ? null : m < GPS_ZERO_MIN ? 0 : m;
+}
+function esEstimates(d, ref, rowOf, pos, nowS) {
+  let n = 0;
+  for (const id in d) {
+    const o = d[id];
+    if (!o || o[3] === "C" || o[0] != null || o[4] || o[1] == null || o[2] == null) continue;
+    const row = rowOf(id, nowS);
+    if (!row) continue;
+    const m = esGpsDelay(row, pos, { lat: o[1], lon: o[2], stop: ref.get(id) }, nowS);
+    if (m == null) continue;
+    o[4] = null;
+    o[5] = m;
+    n++;
+  }
+  return n;
+}
+function esPickRow(list, nowS) {
+  let best = null;
+  for (const r of list || []) {
+    const a = r[3] + r[6], b = r[3] + r[r.length - 2];
+    if (nowS < a - 3600 || nowS > b + 5 * 3600) continue;
+    if (!best || Math.abs(nowS - a) < Math.abs(nowS - (best[3] + best[6]))) best = r;
+  }
+  return best;
+}
+
 // worker/es.js
 var BASE = "https://gtfsrt.renfe.com/";
 var FEEDS2 = ["vehicle_positions", "vehicle_positions_LD", "trip_updates", "trip_updates_LD"];
@@ -562,6 +627,55 @@ function fgcUpdates(buf) {
 }
 var PRED_OLD_S = 1800;
 var predOk = (tm, nowS) => tm >= nowS - PRED_OLD_S;
+var MEM = { rows: /* @__PURE__ */ new Map(), pos: null, posAt: 0 };
+var dayMad = (ms) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid" }).format(new Date(ms)).replace(/-/g, "");
+async function sliceRows(env, day, now) {
+  const hit = MEM.rows.get(day);
+  if (hit && now - hit.at < 30 * 6e4) return hit.m;
+  const m = /* @__PURE__ */ new Map();
+  try {
+    const buf = await env.BANNERS.get("tt:es-" + day, "arrayBuffer");
+    if (buf) {
+      const j = await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))).json();
+      for (const r of j.t || []) {
+        const c = String(r[0]);
+        if (/\d{4}-\d\d-\d\d$/.test(c)) (m.get(c) || m.set(c, []).get(c)).push(r);
+      }
+    }
+  } catch (e) {
+  }
+  for (const k of [...MEM.rows.keys()]) if (k < dayMad(now - 2 * 864e5)) MEM.rows.delete(k);
+  MEM.rows.set(day, { at: now, m });
+  return m;
+}
+async function stationPos(env, origin, now) {
+  if (MEM.pos && now - MEM.posAt < 6 * 36e5) return MEM.pos;
+  const r = await env.ASSETS.fetch(new Request(origin + "/js/es-stations.js"));
+  if (!r.ok) throw new Error("stazioni " + r.status);
+  const mm = /TB_UK\s*=\s*"((?:[^"\\]|\\.)*)"/.exec(await r.text()), pos = /* @__PURE__ */ new Map();
+  for (const l of JSON.parse('"' + mm[1] + '"').split("\n")) {
+    const f = l.split("|");
+    if (f.length === 4) pos.set(f[0], [+f[2], +f[3]]);
+  }
+  if (pos.size < 500) throw new Error("stazioni: elenco corto");
+  MEM.pos = pos;
+  MEM.posAt = now;
+  return pos;
+}
+async function estimate(env, origin, d, ref, now) {
+  if (!env || !env.BANNERS || !env.ASSETS) return 0;
+  let need = false;
+  for (const id in d) {
+    const o = d[id];
+    if (o[0] == null && !o[4] && o[3] !== "C" && o[1] != null && /\d{4}-\d\d-\d\d$/.test(id)) {
+      need = true;
+      break;
+    }
+  }
+  if (!need) return 0;
+  const [a, b, pos] = await Promise.all([sliceRows(env, dayMad(now), now), sliceRows(env, dayMad(now - 864e5), now), stationPos(env, origin, now)]);
+  return esEstimates(d, ref, (id, t) => esPickRow((a.get(id) || []).concat(b.get(id) || []), t), pos, now / 1e3);
+}
 async function getFeed(name) {
   const r = await fetch(BASE + name + ".json", { headers: UA4, signal: AbortSignal.timeout(6e3), cf: { cacheTtl: 20, cacheEverything: true } });
   if (!r.ok) throw new Error(name + " " + r.status);
@@ -577,7 +691,7 @@ async function esRt(request, url, env, ctx) {
     const got = await Promise.allSettled(FEEDS2.map(getFeed)), ok = got.map((g) => g.status === "fulfilled" ? g.value : { entity: [], header: {} });
     if (got.every((g) => g.status !== "fulfilled")) throw new Error("nessun file di Renfe");
     const [vp, vl, tu, tl] = ok;
-    const d = {};
+    const d = {}, ref = /* @__PURE__ */ new Map();
     const at = (id) => d[id] = d[id] || [null, null, null, "R"];
     for (const f of [tu, tl]) {
       for (const e of f.entity || []) {
@@ -606,6 +720,7 @@ async function esRt(request, url, env, ctx) {
         const o = at(v.trip.tripId);
         o[1] = +(+v.position.latitude).toFixed(5);
         o[2] = +(+v.position.longitude).toFixed(5);
+        if (v.stopId != null) ref.set(v.trip.tripId, String(v.stopId));
       }
     }
     try {
@@ -623,7 +738,14 @@ async function esRt(request, url, env, ctx) {
     } catch (e) {
     }
     const ts = Math.max(+(tu.header || {}).timestamp || 0, +(tl.header || {}).timestamp || 0, +(vp.header || {}).timestamp || 0, +(vl.header || {}).timestamp || 0) * 1e3;
-    const body = JSON.stringify({ ts: Date.now(), feed: ts, d });
+    let est = 0;
+    const now = Date.now();
+    try {
+      est = await estimate(env, url.origin, d, ref, now);
+    } catch (e) {
+      est = 0;
+    }
+    const body = JSON.stringify({ ts: now, feed: ts, est, d });
     const res = new Response(body, { headers: { ...head, "Cache-Control": "public, max-age=30" } });
     ctx.waitUntil(Promise.all([cache.put(key, res.clone()), cache.put(new Request(url.origin + "/api/es/rt?stale=1"), new Response(body, { headers: { ...head, "Cache-Control": "public, max-age=600" } }))]));
     return res;
@@ -1730,7 +1852,7 @@ async function fiCurrent(env) {
   await env.DB.prepare("INSERT INTO live (k, ts, body) VALUES ('dl:v:fi', ?, ?) ON CONFLICT(k) DO UPDATE SET ts = excluded.ts, body = excluded.body").bind(Date.now(), JSON.stringify({ ver, full: full ? Date.now() : v.full })).run();
   return { d: x.d, merge: !full };
 }
-var VIA = { be: ORIGIN + "/europe", lu: ORIGIN + "/europe", at: "", ie: "" };
+var VIA = { be: ORIGIN + "/europe", lu: ORIGIN + "/europe", at: "", ie: "", es: "" };
 async function current(cc, env, ctx) {
   if (cc === "fi") return fiCurrent(env);
   if (env.VIA_SITE && cc in VIA) {
