@@ -1011,6 +1011,17 @@ async function czRt(request, url, env, ctx) {
 // worker/bg.js
 var URL_TU5 = "https://gtfs.livetransport.eu/gtfs-rt/bdz.pb";
 var UA8 = { "User-Agent": "RailPulse/1.0 (+https://railpulse.ch; railpulse.ch@gmail.com)", "Accept-Encoding": "gzip" };
+var bgKey = (id, sd) => /^20\d{6}$/.test(sd || "") ? String(id).replace(/-20\d{6}$/, "") + "-" + sd : String(id);
+function bgEntries(trips) {
+  const d = {};
+  for (const t of trips) {
+    const k = bgKey(t.id, t.sd), o = [null, null, null, t.canc ? "C" : "R"];
+    if (!t.canc && t.delay != null && t.delay >= -3600 && t.delay <= 8 * 3600) o[0] = Math.round(t.delay / 60);
+    if (d[k] && d[k][0] != null && o[0] == null) continue;
+    d[k] = o;
+  }
+  return d;
+}
 async function bgRt(request, url, env, ctx) {
   const cache = caches.default, key = new Request(url.origin + "/api/bg/rt?v=1");
   const hit = await cache.match(key);
@@ -1021,11 +1032,7 @@ async function bgRt(request, url, env, ctx) {
     const r = await fetch(URL_TU5, { headers: UA8, signal: AbortSignal.timeout(8e3), cf: { cacheTtl: 20, cacheEverything: true } });
     if (!r.ok) throw new Error("livetransport.eu " + r.status);
     const { ts, trips } = readTrips(new Uint8Array(await r.arrayBuffer()), Math.floor(Date.now() / 1e3));
-    const d = {}, old = feedOld(ts, Date.now());
-    for (const t of old ? [] : trips) {
-      const o = d[t.id] = [null, null, null, t.canc ? "C" : "R"];
-      if (!t.canc && t.delay != null && t.delay >= -3600 && t.delay <= 8 * 3600) o[0] = Math.round(t.delay / 60);
-    }
+    const old = feedOld(ts, Date.now()), d = bgEntries(old ? [] : trips);
     const body = JSON.stringify(old ? { ts: Date.now(), feed: ts * 1e3, d, frozen: 1 } : { ts: Date.now(), feed: ts * 1e3, d });
     const res = new Response(body, { headers: { ...head, "Cache-Control": "public, max-age=30" } });
     ctx.waitUntil(Promise.all([cache.put(key, res.clone()), cache.put(new Request(url.origin + "/api/bg/rt?stale=1"), new Response(body, { headers: { ...head, "Cache-Control": "public, max-age=600" } }))]));
